@@ -17,6 +17,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext.jsx";
 import { ACCENT_EVENT, getAccentPreference, THEME_EVENT, getThemePreference } from "../lib/appearance.js";
 import { useSocket } from "../hooks/useSocket.js";
+import { applyNotificationTabBadge } from "../lib/notificationTabBadge.js";
 import { api } from "../lib/api.js";
 import { handleNotificationCreated, installNotificationAudioUnlock } from "../lib/notificationSounds.js";
 import { syncExistingBrowserPush } from "../lib/pushNotifications.js";
@@ -94,7 +95,10 @@ export default function Layout() {
     queryKey: ["notifications"],
     queryFn: () => api("/notifications"),
     refetchInterval: 60000,
+    refetchIntervalInBackground: true,
   });
+  const unreadNotificationCount = notificationsQuery.data?.meta?.unreadCount || 0;
+  useEffect(() => applyNotificationTabBadge(unreadNotificationCount), [unreadNotificationCount]);
   const conversationsQuery = useQuery({
     queryKey: ["conversations"],
     queryFn: () => api("/conversations").then((response) => response.data),
@@ -170,7 +174,7 @@ export default function Layout() {
     "/chat": unreadMessageActivityCount,
     "/tasks": notificationsQuery.data?.meta?.unreadTaskCount || 0,
     "/approvals": notificationsQuery.data?.meta?.unreadApprovalCount || 0,
-    "/notifications": notificationsQuery.data?.meta?.unreadCount || 0,
+    "/notifications": unreadNotificationCount,
   };
 
   return (
