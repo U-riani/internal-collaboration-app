@@ -191,32 +191,62 @@ export async function parseOptionSpreadsheet(file) {
   return rows;
 }
 
-export function prepareOptionImport(rows, { column = 0, descriptionColumn = null, hasHeader = true, mode = "append", current = [], currentDescriptions } = {}) {
-  if (descriptionColumn !== null && (!Number.isInteger(descriptionColumn) || descriptionColumn < 0 || descriptionColumn === column)) {
-    throw new Error("Choose a different column for descriptions.");
-  }
-  const items = rows.slice(hasHeader ? 1 : 0).map((row) => ({
+// Recognize the documented template headers regardless of case, surrounding
+// whitespace, column order or a UTF-8 BOM. Custom/headerless files stay configurable.
+export function detectOptionColumns(rows) {
+  const headers = Array.from(rows?.[0] || [], (value) => String(value ?? "").replace(/^\uFEFF/, "").trim().toLowerCase());
+  const option = headers.findIndex((value) => ["option", "options", "option name"].includes(value));
+  const description = headers.findIndex((value) => ["description", "descriptions", "option description"].includes(value));
+  return { column: option >= 0 ? option : 0, descriptionColumn: description >= 0 && description !== (option >= 0 ? option : 0) ? description : null, recognizedHeader: option >= 0 };
+}
+export function optionImportRows(rows, { column = 0, descriptionColumn = null, hasHeader = true } = {}) {
+  const { recognizedHeader } = detectOptionColumns(rows);
+  return rows.slice(hasHeader || recognizedHeader ? 1 : 0).map((row) => ({
     option: String(row[column] ?? "").trim(),
     description: descriptionColumn === null ? "" : String(row[descriptionColumn] ?? "").trim(),
   })).filter((item) => item.option);
+}
+export function prepareOptionImport(rows, config = {}) {
+  const detected = detectOptionColumns(rows);
+  const { column = detected.column, descriptionColumn = detected.descriptionColumn === detected.column || detected.descriptionColumn === config.column ? null : detected.descriptionColumn,
+    hasHeader = true, mode = "append", current = [], currentDescriptions } = config;
+  if (descriptionColumn !== null && (!Number.isInteger(descriptionColumn) || descriptionColumn < 0 || descriptionColumn === column)) {
+    throw new Error("Choose a different column for descriptions.");
+  }
+  const items = optionImportRows(rows, { column, descriptionColumn, hasHeader });
   if (!items.length) throw new Error("No values found in the selected column.");
   if (items.some((item) => item.option.length > 120)) throw new Error("An option exceeds 120 characters.");
   if (items.some((item) => item.description.length > 500)) throw new Error("An option description exceeds 500 characters.");
   const next = mode === "replace" ? [] : [...current];
   const descriptions = mode === "replace" ? [] : alignedOptionDescriptions(current, currentDescriptions);
-  const seen = new Set(next);
+  const indexByName = new Map(next.map((name, index) => [name, index]));
+  const existingNames = new Set(next);
+  const updated = new Set();
+  let duplicates = 0;
   for (const item of items) {
-    if (seen.has(item.option)) continue;
+    if (indexByName.has(item.option)) {
+      const index = indexByName.get(item.option);
+      // Re-importing a described spreadsheet can repair previously imported
+      // name-only options, without overwriting manually entered descriptions.
+      if (existingNames.has(item.option) && !descriptions[index]?.trim() && item.description) {
+        descriptions[index] = item.description;
+        updated.add(item.option);
+      } else {
+        duplicates++;
+      }
+      continue;
+    }
+    indexByName.set(item.option, next.length);
     next.push(item.option);
     descriptions.push(item.description);
-    seen.add(item.option);
   }
   if (next.length > 500) throw new Error("A field can contain at most 500 unique options.");
   const imported = next.length - (mode === "replace" ? 0 : current.length);
   return {
     options: next,
     imported,
-    duplicates: items.length - imported,
+    duplicates,
+    ...(updated.size ? { updatedDescriptions: updated.size } : {}),
     ...(descriptionColumn !== null || currentDescriptions !== undefined ? { optionDescriptions: descriptions } : {}),
   };
 }

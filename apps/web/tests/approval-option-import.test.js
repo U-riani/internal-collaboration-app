@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseOptionSpreadsheet, prepareOptionImport } from "../src/lib/approval-option-import.js";
+import { parseOptionSpreadsheet, prepareOptionImport, detectOptionColumns, optionImportRows } from "../src/lib/approval-option-import.js";
 
 const encoder = new TextEncoder();
 function exampleFile(name, contents) {
@@ -106,4 +106,41 @@ describe("Optional option descriptions", () => {
 it("ignores quoted description punctuation when detecting semicolon CSV", async () => {
   const rows = await parseOptionSpreadsheet(exampleFile("descriptions.csv", 'Option;Description\nLaptop;"One, two, three, four, five"\nMonitor;"Second, extra, screen"\n'));
   expect(prepareOptionImport(rows, { descriptionColumn: 1, mode: "replace" }).optionDescriptions).toEqual(["One, two, three, four, five", "Second, extra, screen"]);
+});
+
+describe("Automatic Excel option and description columns", () => {
+  it("recognizes the standard headers, imports descriptions by default and never imports the header", () => {
+    const rows = [[" Option ", "DESCRIPTION"], ["Laptop", "Office computer"], ["Keyboard", ""]];
+    expect(detectOptionColumns(rows)).toEqual({column:0,descriptionColumn:1,recognizedHeader:true});
+    expect(prepareOptionImport(rows,{hasHeader:false,mode:"replace"})).toEqual({
+      options:["Laptop","Keyboard"],optionDescriptions:["Office computer",""],imported:2,duplicates:0,
+    });
+    expect(optionImportRows(rows,{column:0,descriptionColumn:1,hasHeader:false})).toEqual([
+      {option:"Laptop",description:"Office computer"},{option:"Keyboard",description:""},
+    ]);
+  });
+  it("auto-detects reversed columns and allows explicit opt-out", () => {
+    const rows = [["Description","Other","Options"],["Office","unused","Laptop"]];
+    expect(prepareOptionImport(rows,{mode:"replace"})).toEqual({
+      options:["Laptop"],optionDescriptions:["Office"],imported:1,duplicates:0,
+    });
+    expect(prepareOptionImport(rows,{mode:"replace",descriptionColumn:null})).toEqual({options:["Laptop"],imported:1,duplicates:0});
+  });
+  it("retains the first row of a headerless file when the user disables header skipping", () => {
+    expect(prepareOptionImport([["Laptop","Office"],["Monitor","Display"]],{hasHeader:false,descriptionColumn:1})).toEqual({
+      options:["Laptop","Monitor"],optionDescriptions:["Office","Display"],imported:2,duplicates:0,
+    });
+  });
+  it("repairs blank descriptions on existing options while retaining existing nonempty descriptions", () => {
+    expect(prepareOptionImport([["Option","Description"],["A","New A"],["B","New B"],["C","New C"]],{
+      current:["A","B"],currentDescriptions:["","Original B"],
+    })).toEqual({options:["A","B","C"],optionDescriptions:["New A","Original B","New C"],imported:1,duplicates:1,updatedDescriptions:1});
+  });
+  it("imports both columns from a real XLSX container including blank cells", async () => {
+    const bytes = storedXlsx({
+      "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Option</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Laptop</t></is></c><c r="B2" t="inlineStr"><is><t>Office computer</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Keyboard</t></is></c></row></sheetData></worksheet>',
+    });
+    const rows = await parseOptionSpreadsheet({name:"equipment.xlsx",size:bytes.length,arrayBuffer:async()=>bytes.buffer});
+    expect(prepareOptionImport(rows,{mode:"replace"})).toEqual({options:["Laptop","Keyboard"],optionDescriptions:["Office computer",""],imported:2,duplicates:0});
+  });
 });

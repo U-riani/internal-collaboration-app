@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Download, FileSpreadsheet, Upload, X } from "lucide-react";
-import { parseOptionSpreadsheet, prepareOptionImport } from "../lib/approval-option-import.js";
+import { parseOptionSpreadsheet, prepareOptionImport, detectOptionColumns, optionImportRows } from "../lib/approval-option-import.js";
 
 export function downloadApprovalOptionsTemplate() {
   // CSV opens in Excel and can be saved as XLSX by the administrator.
@@ -25,6 +25,7 @@ export default function ApprovalOptionsImport({ fieldLabel, currentOptions, curr
   const [hasHeader, setHasHeader] = useState(true);
   const [mode, setMode] = useState("append");
 
+  const recognizedHeader = rows ? detectOptionColumns(rows).recognizedHeader : false;
   const maxColumns = rows ? Math.min(100, Math.max(...rows.map((row) => row.length), 1)) : 0;
   const summary = (() => {
     if (!rows) return null;
@@ -42,8 +43,10 @@ export default function ApprovalOptionsImport({ fieldLabel, currentOptions, curr
       const result = await parseOptionSpreadsheet(file);
       setFileName(file.name);
       setRows(result);
-      setColumn(0);
-      setDescriptionColumn(null);
+      const detected = detectOptionColumns(result);
+      setColumn(detected.column);
+      setDescriptionColumn(detected.descriptionColumn);
+      setHasHeader(true);
     } catch (err) {
       setRows(null);
       setFileName("");
@@ -113,23 +116,23 @@ export default function ApprovalOptionsImport({ fieldLabel, currentOptions, curr
             </label>
           </div>
           <label className="approval-import-header">
-            <input type="checkbox" checked={hasHeader} onChange={(event) => setHasHeader(event.target.checked)} />
-            First row contains column names (skip first row)
+            <input type="checkbox" checked={hasHeader || recognizedHeader} disabled={recognizedHeader} onChange={(event) => setHasHeader(event.target.checked)} />
+            {recognizedHeader ? "Option header detected automatically (first row excluded)" : "First row contains column names (skip first row)"}
           </label>
           <div className="approval-import-preview">
             <strong>Preview · selected columns</strong>
             <ol>
-              {rows.slice(hasHeader ? 1 : 0).filter((row) => String(row[column] ?? "").trim()).slice(0, 6).map((row, i) => (
+              {optionImportRows(rows, { column, descriptionColumn, hasHeader }).slice(0, 6).map((item, i) => (
                 <li key={i}>
-                  <span>{String(row[column]).trim()}</span>
-                  {descriptionColumn !== null && String(row[descriptionColumn] ?? "").trim() && <small className="approval-option-description">{String(row[descriptionColumn]).trim()}</small>}
+                  <span>{item.option}</span>
+                  {item.description && <small className="approval-option-description">{item.description}</small>}
                 </li>
               ))}
             </ol>
           </div>
           {summary?.error ? <p className="approval-import-error" role="alert">{summary.error}</p> : (
             <p className="approval-import-summary">
-              {summary.imported} new options · {summary.duplicates} duplicate rows skipped · {summary.options.length}/500 total
+              {summary.imported} new options · {summary.updatedDescriptions ? `${summary.updatedDescriptions} descriptions filled · ` : ""}{summary.duplicates} duplicate rows skipped · {summary.options.length}/500 total
             </p>
           )}
           <div className="approval-import-footer">
