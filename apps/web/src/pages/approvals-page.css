@@ -2246,3 +2246,17 @@
 .approval-bases-page .modal[open].approval-bases-filter-panel {
   width: min(720px, calc(100vw - 32px));
 }
+
+/* Conditional request field configuration */
+.approval-conditional-visibility {
+  display: grid; gap: 8px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--task-border); min-width: 0;
+}
+.approval-conditional-controls {
+  display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) minmax(0, 1fr);
+}
+.approval-conditional-controls label {
+  display: grid; gap: 5px; min-width: 0; font-size: 11px; color: var(--task-muted);
+}
+.approval-conditional-controls .input { width: 100%; min-width: 0; }
+@media (max-width: 650px) { .approval-conditional-controls { grid-template-columns: 1fr; } }

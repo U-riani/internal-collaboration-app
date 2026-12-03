@@ -23,6 +23,7 @@ import {
   Ban,
 } from "lucide-react";
 import { api, uploadFiles } from "../lib/api.js";
+import { conditionalRuleError, visibleFieldEntries, stripHiddenFields } from "../lib/approval-conditional-fields.js";
 import ApprovalWorkflowEditor, { fromLegacySteps } from "../components/ApprovalWorkflowEditor.jsx";
 import ApprovalMultiSelect from "../components/ApprovalMultiSelect.jsx";
 import ApprovalPersonSelect from "../components/ApprovalPersonSelect.jsx";
@@ -127,10 +128,12 @@ function regexError(field, value) {
 }
 
 function FormFields({ schema, values, setValues, people = [], draft = false }) {
-  const updateField = (key, value) => { setValues((previous) => ({ ...previous, [key]: value })); };
+  const updateField = (key, value) => {
+    setValues((previous) => stripHiddenFields(schema, { ...previous, [key]: value }));
+  };
   return (
     <>
-      {Object.entries(schema || {}).map(([key, field]) => (
+      {visibleFieldEntries(schema, values).map(([key, field]) => (
         <Fragment key={key}>
           {field.type === "assigned_persons" ? (
             <ApprovalPersonSelect
@@ -206,6 +209,61 @@ function FormFields({ schema, values, setValues, people = [], draft = false }) {
     </>
   );
 }
+function ConditionalVisibilityEditor({ fields, index, onChange }) {
+  const field = fields[index];
+  const rule = field.visibleWhen;
+  const candidates = fields.filter((candidate, i) => i !== index && candidate.key && ["select", "multi_select"].includes(candidate.type));
+  const source = candidates.find((candidate) => candidate.key === rule?.fieldKey);
+  const operator = source?.type === "multi_select" ? "contains" : "equals";
+  const validOption = source?.options?.includes(rule?.value);
+  const schema = Object.fromEntries(fields.map((item) => [item.key, item]));
+  const error = rule ? conditionalRuleError(schema, field.key) : null;
+  return (
+    <div className="approval-conditional-visibility">
+      <label className="task-filter-choice approval-config-required">
+        <input type="checkbox" checked={Boolean(rule)} disabled={!rule && !candidates.length}
+          onChange={(event) => onChange(event.target.checked ? { fieldKey: "", operator: "equals", value: "" } : undefined)} />
+        <span>Conditional visibility</span>
+      </label>
+      {!rule && !candidates.length && <span className="approval-field-regex-help">Add a Select or Multi Select field to configure a condition.</span>}
+      {rule && (
+        <>
+          <div className="approval-conditional-controls">
+            <label>
+              <span>Show this field when</span>
+              <select className="input app-modern-select" required value={source?.key || ""}
+                onChange={(event) => {
+                  const trigger = candidates.find((candidate) => candidate.key === event.target.value);
+                  onChange({ fieldKey: event.target.value, operator: trigger?.type === "multi_select" ? "contains" : "equals", value: "" });
+                }}>
+                <option value="">Choose a field…</option>
+                {candidates.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.label || candidate.key} ({candidate.key})</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Condition</span>
+              <select className="input app-modern-select" value={source ? operator : ""} disabled>
+                {!source && <option value="">Choose a field first</option>}
+                {source && <option value={operator}>{operator === "contains" ? "Contains" : "Equals"}</option>}
+              </select>
+            </label>
+            <label>
+              <span>Option</span>
+              <select className="input app-modern-select" required disabled={!source} value={validOption ? rule.value : ""}
+                onChange={(event) => onChange({ fieldKey: source.key, operator, value: event.target.value })}>
+                <option value="">Choose an option…</option>
+                {(source?.options || []).filter(Boolean).map((option, i) => <option key={i} value={option}>{option}</option>)}
+              </select>
+            </label>
+          </div>
+          <span className="approval-field-regex-help">Only visible fields are validated and saved. Hidden values are cleared.</span>
+          {error && <p role="alert" className="approval-field-validation-error">{error}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function nextFieldKey(fields) {
   let n = fields.length + 1;
   while (fields.some((field) => field.key === `field${n}`)) n += 1;
@@ -235,6 +293,9 @@ function Configure({ existing, onClose }) {
           },
         ],
   );
+  const fieldSchema = Object.fromEntries(fields.map((field) => [field.key, field]));
+  const duplicateFieldKeys = new Set(fields.map((field) => field.key)).size !== fields.length;
+  const invalidConditions = fields.some((field) => conditionalRuleError(fieldSchema, field.key));
   const [workflow, setWorkflow] = useState(() =>
     existing?.workflowDefinition || fromLegacySteps(existing?.steps),
   );
@@ -251,12 +312,13 @@ function Configure({ existing, onClose }) {
           code,
           description: description || undefined,
           formSchema: Object.fromEntries(
-            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage }) => [
+            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }) => [
               key,
               {
                 label,
                 type,
                 required,
+                ...(visibleWhen ? { visibleWhen } : {}),
                 ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons"].includes(type) ? {
                   validationRegex,
                   ...(validationMessage ? { validationMessage } : {}),
@@ -299,7 +361,7 @@ function Configure({ existing, onClose }) {
         className="task-form approval-config-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!save.isPending) save.mutate();
+          if (!save.isPending && !duplicateFieldKeys && !invalidConditions) save.mutate();
         }}
       >
         <div className="task-form-scroll approval-config-scroll">
@@ -367,11 +429,18 @@ function Configure({ existing, onClose }) {
                       pattern="[A-Za-z][A-Za-z0-9_]*"
                       value={field.key}
                       onChange={(event) =>
-                        setFields(
-                          fields.map((current, i) =>
-                            index === i ? { ...current, key: event.target.value } : current,
-                          ),
-                        )
+                        setFields((previous) => {
+                          const oldKey = previous[index].key;
+                          const newKey = event.target.value;
+                          const unique = previous.filter((current) => current.key === oldKey).length === 1;
+                          return previous.map((current, i) => {
+                            if (index === i) return { ...current, key: newKey };
+                            if (unique && current.visibleWhen?.fieldKey === oldKey) {
+                              return { ...current, visibleWhen: { ...current.visibleWhen, fieldKey: newKey } };
+                            }
+                            return current;
+                          });
+                        })
                       }
                     />
                     <input
@@ -447,6 +516,9 @@ function Configure({ existing, onClose }) {
                       <X size={15} />
                     </button>
                   </div>
+
+                  <ConditionalVisibilityEditor fields={fields} index={index}
+                    onChange={(visibleWhen) => setFields((previous) => previous.map((current, i) => i === index ? { ...current, visibleWhen } : current))} />
 
                   {field.type === "assigned_persons" && (
                     <label className="approval-person-mode">
@@ -608,6 +680,7 @@ function Configure({ existing, onClose }) {
             </div>
             <ApprovalWorkflowEditor workflow={workflow} onChange={setWorkflow} users={users.data || []} />
           </section>
+          {duplicateFieldKeys && <p role="alert" className="approval-field-validation-error">Field keys must be unique.</p>}
           <ErrorBox error={save.error} />
         </div>
         <div className="task-form-footer approval-config-footer">
@@ -616,7 +689,7 @@ function Configure({ existing, onClose }) {
               ? "Existing requests keep their saved workflow."
               : "Define your fields and approval steps before saving."}
           </span>
-          <button className="btn-primary" type="submit" disabled={save.isPending}>
+          <button className="btn-primary" type="submit" disabled={save.isPending || duplicateFieldKeys || invalidConditions}>
             {save.isPending
               ? "Saving…"
               : existing
@@ -892,29 +965,30 @@ function RequestForm({ existing, onClose }) {
     queryFn: () => api("/approval-types").then((r) => r.data),
   });
   const type = types.data?.find((x) => x.id === typeId);
-  const schema = existing?.workflowSnapshot?.formSchema || type?.formSchema;
-  const needsPeople = Object.values(schema || {}).some((field) => field.type === "assigned_persons");
+  const schema = existing?.workflowSnapshot?.formSchema || existing?.approvalType?.formSchema || type?.formSchema;
+  const activeFields = visibleFieldEntries(schema, values);
+  const needsPeople = activeFields.some(([, field]) => field.type === "assigned_persons");
   const peopleQuery = useQuery({
     queryKey: ["approval-active-people"],
     queryFn: () => api("/users?status=ACTIVE").then((response) => response.data),
     enabled: needsPeople,
   });
-  const hasMissingRequiredPeople = Object.entries(schema || {}).some(([key, field]) =>
+  const hasMissingRequiredPeople = activeFields.some(([key, field]) =>
     field.type === "assigned_persons" && field.required &&
     (field.selectionMode === "multiple"
       ? !Array.isArray(values[key]) || values[key].length === 0
       : typeof values[key] !== "string" || !values[key])
   );
-  const hasMissingRequiredLongSelect = Object.entries(schema || {}).some(([key, field]) =>
+  const hasMissingRequiredLongSelect = activeFields.some(([key, field]) =>
     field.type === "select" && field.required && (field.options?.length || 0) > 25 && !values[key]
   );
-  const hasInvalidRegex = Object.entries(schema || {}).some(([key, field]) => Boolean(regexError(field, values[key])));
-  const hasMissingRequiredMultiSelect = Object.entries(schema || {}).some(
+  const hasInvalidRegex = activeFields.some(([key, field]) => Boolean(regexError(field, values[key])));
+  const hasMissingRequiredMultiSelect = activeFields.some(
     ([key, field]) => field.type === "multi_select" && field.required &&
       (!Array.isArray(values[key]) || values[key].length === 0),
   );
   const liveValues = useRef({ typeId, title, values });
-  liveValues.current = { typeId, title, values };
+  liveValues.current = { typeId, title, values: stripHiddenFields(schema, values) };
   const save = useMutation({
     mutationFn: async (submit) => {
       // Mutations may retain an older render callback while inputs are changing.
@@ -1086,7 +1160,10 @@ export function RequestDetail({ item, onClose }) {
   const canAct = item.status === "PENDING" && current?.approverId === user.id;
   const schema =
     item.workflowSnapshot?.formSchema || item.approvalType.formSchema;
-  const hasPeopleFields = Object.values(schema || {}).some((field) => field.type === "assigned_persons");
+  const detailFields = item.workflowSnapshot?.formSchema
+    ? visibleFieldEntries(schema, item.data)
+    : Object.entries(schema || {});
+  const hasPeopleFields = detailFields.some(([, field]) => field.type === "assigned_persons");
   const peopleQuery = useQuery({
     queryKey: ["approval-all-people"],
     queryFn: () => api("/users").then((response) => response.data),
@@ -1187,10 +1264,10 @@ export function RequestDetail({ item, onClose }) {
           </div>
         </div>
 
-        {Object.entries(schema || {}).length > 0 && (
+        {detailFields.length > 0 && (
           <section className="task-detail-section approval-detail-fields" aria-label="Request fields">
             <div className="approval-detail-fields-grid">
-              {Object.entries(schema).map(([key, field]) => (
+              {detailFields.map(([key, field]) => (
                 <div className="approval-detail-field" key={key}>
                   <p className="approval-detail-field-label">{field.label}</p>
                   <div className="approval-detail-field-value">

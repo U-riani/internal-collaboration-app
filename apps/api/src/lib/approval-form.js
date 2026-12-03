@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { HttpError } from "./http-error.js";
+import { conditionalRuleError, visibleFieldEntries } from "./approval-conditional-fields.js";
 
 export const formSchema = z
   .record(
@@ -22,6 +23,11 @@ export const formSchema = z
         validationMessage: z.string().trim().min(1).max(250).optional(),
         options: z.array(z.string().min(1).max(120)).min(1).max(500).optional(),
         selectionMode: z.enum(["single", "multiple"]).optional(),
+        visibleWhen: z.object({
+          fieldKey: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,59}$/),
+          operator: z.enum(["equals", "contains"]),
+          value: z.string().min(1).max(120),
+        }).strict().optional(),
       })
       .strict(),
   )
@@ -35,6 +41,8 @@ export const formSchema = z
   )
   .superRefine((fields, ctx) => {
     for (const [key, field] of Object.entries(fields)) {
+      const ruleError = conditionalRuleError(fields, key);
+      if (ruleError) ctx.addIssue({ code: "custom", path: [key, "visibleWhen"], message: ruleError });
       if (["select", "multi_select"].includes(field.type) && field.options && new Set(field.options).size !== field.options.length) {
         ctx.addIssue({ code: "custom", path: [key, "options"], message: "Multi Select options must be unique" });
       }
@@ -62,7 +70,12 @@ export function validateForm(schema, data, { draft = false } = {}) {
   const errors = [];
   for (const key of Object.keys(data))
     if (!Object.hasOwn(schema, key)) errors.push(`Unknown field: ${key}`);
+  const active = new Set(visibleFieldEntries(schema, data).map(([key]) => key));
   for (const [key, field] of Object.entries(schema)) {
+    if (!active.has(key)) {
+      if (Object.hasOwn(data, key)) errors.push(`${field.label} is hidden and must not be submitted`);
+      continue;
+    }
     const value = data[key];
     const empty =
       value === undefined ||
@@ -138,7 +151,7 @@ export function validateForm(schema, data, { draft = false } = {}) {
  */
 export async function validateAssignedPeople(prisma, schema, data) {
   const ids = new Set();
-  for (const [key, field] of Object.entries(schema)) {
+  for (const [key, field] of visibleFieldEntries(schema, data)) {
     if (field.type !== "assigned_persons") continue;
     const value = data[key];
     if (typeof value === "string" && value) ids.add(value);
