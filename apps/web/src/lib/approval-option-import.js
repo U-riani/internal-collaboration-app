@@ -10,10 +10,24 @@ const decoder = new TextDecoder("utf-8");
 
 function csvRows(source) {
   const text = source.replace(/^\uFEFF/, "");
-  const sample = text.split(/\r?\n/).slice(0, 3).join("\n");
-  const counts = [",", ";", "\t"].map((separator) => ({
-    separator, count: sample.split(separator).length - 1,
-  }));
+  // Ignore punctuation and line breaks inside quoted descriptions when detecting CSV delimiters.
+  const counts = [",", ";", "\t"].map((separator) => ({ separator, count: 0 }));
+  let sampleQuoted = false, records = 0;
+  for (let i = 0; i < text.length && records < 3; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (sampleQuoted && text[i + 1] === '"') i++;
+      else sampleQuoted = !sampleQuoted;
+    } else if (!sampleQuoted) {
+      if (char === "\n" || char === "\r") {
+        records++;
+        if (char === "\r" && text[i + 1] === "\n") i++;
+      } else {
+        const entry = counts.find((item) => item.separator === char);
+        if (entry) entry.count++;
+      }
+    }
+  }
   counts.sort((a, b) => b.count - a.count);
   const delimiter = counts[0].count ? counts[0].separator : ",";
   const rows = [];

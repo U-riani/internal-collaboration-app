@@ -102,3 +102,8 @@ describe("Optional option descriptions", () => {
     expect(()=>prepareOptionImport([["Name","Info"],["A","x".repeat(501)]],{descriptionColumn:1})).toThrow(/500 characters/);
   });
 });
+
+it("ignores quoted description punctuation when detecting semicolon CSV", async () => {
+  const rows = await parseOptionSpreadsheet(exampleFile("descriptions.csv", 'Option;Description\nLaptop;"One, two, three, four, five"\nMonitor;"Second, extra, screen"\n'));
+  expect(prepareOptionImport(rows, { descriptionColumn: 1, mode: "replace" }).optionDescriptions).toEqual(["One, two, three, four, five", "Second, extra, screen"]);
+});
