@@ -261,6 +261,52 @@ export async function fetchImagePreview(id, { signal } = {}) {
   return response.blob();
 }
 
+// Preview bytes are fetched using the same authenticated file access as downloads.
+export async function fetchFilePreview(id, { signal } = {}) {
+  const load = () => fetch(`/api/v1/files/${encodeURIComponent(id)}/content-preview`, {
+    headers: { authorization: `Bearer ${getAccessToken()}` },
+    credentials: "include",
+    signal,
+  });
+  let response = await load();
+  if (response.status === 401 && !signal?.aborted) {
+    await refreshSession();
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    response = await load();
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error?.message || "File preview could not be loaded");
+  }
+  if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/octet-stream")
+    throw new Error("Unexpected file preview response");
+  // Enforce the same hard upper limit even if storage metadata is incorrect.
+  const max = 25 * 1024 * 1024;
+  if (Number(response.headers.get("content-length")) > max) {
+    await response.body?.cancel();
+    throw new Error("This file is too large to preview");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("The browser cannot stream this file");
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) throw new Error("This file is too large to preview");
+      chunks.push(value);
+    }
+    return new Blob(chunks);
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // Profile pictures live behind authenticated API routes, just like attachment
 // previews. Never put the in-memory bearer token into an image URL.
 export async function fetchAvatarImage(avatarUrl, { signal } = {}) {

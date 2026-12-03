@@ -1,0 +1,21 @@
+.approval-attachment-list {display:grid;gap:6px;min-width:0;width:100%;}
+.approval-attachment-row {display:flex;align-items:center;gap:7px;min-width:0;padding:6px 8px;border:1px solid var(--app-border);border-radius:8px;background:var(--app-surface-raised);color:var(--app-text);}
+.approval-attachment-row > svg,.approval-attachment-row > small {flex:0 0 auto;color:var(--app-muted);}
+.approval-attachment-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font:inherit;font-size:12px;color:inherit;background:none;border:0;cursor:pointer;}
+.approval-attachment-name:hover {text-decoration:underline;}
+.approval-attachment-row .icon-btn {flex:0 0 auto;width:28px;height:28px;display:grid;place-items:center;}
+.approval-preview-dialog.modal {width:min(1100px,calc(100vw - 24px));max-height:94dvh;}
+.approval-preview-content {width:100%;height:min(67dvh,680px);min-height:180px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--app-surface-input);border-radius:10px;}
+.approval-preview-status {display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;color:var(--app-muted);padding:20px;}
+.approval-preview-pdf {width:100%;height:100%;border:0;}
+.approval-preview-video {max-width:100%;max-height:100%;}
+.approval-preview-audio {width:min(90%,500px);}
+.approval-preview-document {width:100%;height:100%;overflow:auto;color:var(--app-text);padding:12px;}
+.approval-preview-notice {font-size:12px;color:var(--app-muted);margin:0 0 12px;}
+.approval-preview-document pre {font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;}
+.approval-preview-table-wrap {overflow:auto;}
+.approval-preview-table-wrap table {border-collapse:collapse;font-size:12px;min-width:100%;}
+.approval-preview-table-wrap :is(th,td) {border:1px solid var(--app-border);padding:7px 10px;white-space:pre-wrap;overflow-wrap:anywhere;min-width:75px;max-width:350px;vertical-align:top;}
+.approval-preview-table-wrap th {min-width:36px;background:var(--app-surface-raised);color:var(--app-muted);}
+.approval-preview-navigation {display:flex;align-items:center;gap:7px;}
+@media(max-width:600px){.approval-attachment-row{gap:4px;padding:5px;}.approval-attachment-row > small{display:none;}.approval-preview-content{height:60dvh;}}

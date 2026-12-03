@@ -55,13 +55,15 @@ function csvRows(source) {
   return rows;
 }
 
-function xmlDocument(bytes, label) {
-  const doc = new DOMParser().parseFromString(decoder.decode(bytes), "application/xml");
+export function xmlDocument(bytes, label) {
+  const source = decoder.decode(bytes);
+  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error("XML declarations are not supported");
+  const doc = new DOMParser().parseFromString(source, "application/xml");
   if (doc.querySelector("parsererror")) throw new Error("Invalid XML in " + label);
   return doc;
 }
 
-function zipEntries(bytes) {
+export function zipEntries(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let pos = bytes.length - 22; pos >= Math.max(0, bytes.length - 65557); pos--) {
@@ -100,12 +102,33 @@ function zipEntries(bytes) {
     const start = entry.offset + 30 + nameLen + extraLen;
     if (start + entry.size > bytes.length) throw new Error("Invalid Excel file (ZIP content).");
     const compressed = bytes.slice(start, start + entry.size);
-    if (entry.method === 0) return compressed;
+    if (entry.method === 0) {
+      if (compressed.length > MAX_XML_BYTES) throw new Error("Archive entry is too large");
+      return compressed;
+    }
     if (entry.method !== 8 || typeof DecompressionStream === "undefined")
       throw new Error("This browser cannot unpack this Excel file. Try a CSV export.");
     const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    const result = new Uint8Array(await new Response(stream).arrayBuffer());
-    if (result.length > MAX_XML_BYTES) throw new Error("Excel sheet is too large.");
+    const reader = stream.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > MAX_XML_BYTES) throw new Error("Archive entry is too large.");
+        chunks.push(value);
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+    const result = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
     return result;
   }
   return { entries, read };

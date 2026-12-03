@@ -32,7 +32,8 @@ import ApprovalMultiSelect from "../components/ApprovalMultiSelect.jsx";
 import ApprovalPersonSelect from "../components/ApprovalPersonSelect.jsx";
 import ApprovalSearchSelect from "../components/ApprovalSearchSelect.jsx";
 import ApprovalOptionsImport from "../components/ApprovalOptionsImport.jsx";
-import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
+import { useSelectedFiles } from "../components/SelectedFiles.jsx";
+import ApprovalAttachments from "../components/ApprovalAttachments.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import PageHeader from "../components/PageHeader.jsx";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
@@ -43,7 +44,6 @@ import {
   Badge,
   Empty,
   Loading,
-  Attachments,
   Avatar,
   prettyDate,
 } from "../components/UI.jsx";
@@ -165,16 +165,14 @@ function ApprovalFileField({ field, fieldKey, value, attachments, onChange, disa
       <input id={`approval-file-${fieldKey}`} type="file" multiple className="input approval-request-file"
         disabled={disabled || selected.length >= MAX_FIELD_FILES} onChange={add} />
       <span className="approval-field-regex-help">Images, documents and other attachments · {selected.length}/{MAX_FIELD_FILES} files</span>
-      {saved.map((id) => {
-        const link = links.find((entry) => (entry.fileId ?? entry.file?.id) === id);
-        return <div key={id} className="approval-file-saved">
-          {link ? <Attachments items={[link]} /> : <span>Previously uploaded file</span>}
-          <button type="button" className="icon-btn" aria-label={`Remove ${link?.file?.originalName || "file"}`} disabled={disabled}
-            onClick={() => { setError(""); onChange(selected.filter((entry) => entry !== id)); }}><X size={14}/></button>
-        </div>;
-      })}
-      <SelectedFiles files={local} disabled={disabled}
+      <ApprovalAttachments items={links} files={local} disabled={disabled}
+        onRemoveSaved={(id) => { setError(""); onChange(selected.filter((entry) => entry !== id)); }}
         onRemove={(index) => { setError(""); onChange(selected.filter((entry) => entry !== local[index])); }} />
+      {saved.filter(id => !links.some(link => (link.fileId ?? link.file?.id) === id)).map(id => (
+        <div key={id} className="approval-file-saved"><span>Previously uploaded file</span>
+          <button type="button" className="icon-btn" aria-label="Remove unavailable file" disabled={disabled}
+            onClick={() => onChange(selected.filter(entry => entry !== id))}><X size={14}/></button></div>
+      ))}
       {error && <p role="alert" className="approval-field-validation-error">{error}</p>}
     </div>
   );
@@ -1205,6 +1203,7 @@ function RequestForm({ existing, onClose }) {
           <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []}
             attachments={existing?.attachments || []} disabled={save.isPending} />
           {needsPeople && peopleQuery.isError && <p role="alert" className="approval-field-validation-error">Could not load the employee directory. Please retry.</p>}
+          {existing && generalFileCount > 0 && <div className="field"><span>Attachments</span><ApprovalAttachments items={(existing.attachments || []).filter(link => !initialFieldIds.has(link.fileId ?? link.file?.id))} /></div>}
           {!existing && (
             <>
               <Field
@@ -1215,7 +1214,7 @@ function RequestForm({ existing, onClose }) {
                 disabled={save.isPending}
                 onChange={addFiles}
               />
-              <SelectedFiles
+              <ApprovalAttachments
                 files={files}
                 onRemove={removeFile}
                 disabled={save.isPending}
@@ -1401,7 +1400,7 @@ export function RequestDetail({ item, onClose }) {
                   <p className="approval-detail-field-label">{field.label}</p>
                   <div className="approval-detail-field-value">
                     {field.type === "file" ? (
-                      fileLinks(item.data[key], item.attachments).length ? <Attachments items={fileLinks(item.data[key], item.attachments)} /> : "—"
+                      fileLinks(item.data[key], item.attachments).length ? <ApprovalAttachments items={fileLinks(item.data[key], item.attachments)} /> : "—"
                     ) : field.type === "assigned_persons" ? (
                       <div className="approval-detail-person-values">
                         {(Array.isArray(item.data[key]) ? item.data[key] : item.data[key] ? [item.data[key]] : []).map((id) => {
@@ -1434,11 +1433,11 @@ export function RequestDetail({ item, onClose }) {
         )}
 
         <div className="approval-detail-attachments">
-          <Attachments items={genericAttachments} />
+          <ApprovalAttachments items={genericAttachments} />
           {item.status === "CHANGES_REQUESTED" && fileFieldIds(schema, item.workflowSnapshot?.roundData).size > 0 && (
             <details className="approval-detail-history">
               <summary>Files from last submitted version</summary>
-              <Attachments items={fileLinks(fileFieldIds(schema, item.workflowSnapshot.roundData), item.attachments)} />
+              <ApprovalAttachments items={fileLinks(fileFieldIds(schema, item.workflowSnapshot.roundData), item.attachments)} />
             </details>
           )}
         </div>
@@ -1595,7 +1594,7 @@ export function RequestDetail({ item, onClose }) {
                   <strong>Round {index + 1}</strong>
                   {orderedFieldEntries(schema).filter(([, field]) => field.type === "file").map(([key, field]) => {
                     const links = fileLinks(round.data?.[key], item.attachments);
-                    return links.length ? <div key={key}><p>{field.label}</p><Attachments items={links} /></div> : null;
+                    return links.length ? <div key={key}><p>{field.label}</p><ApprovalAttachments items={links} /></div> : null;
                   })}
                   {round.steps.map((step) => (
                     <p key={step.id}>

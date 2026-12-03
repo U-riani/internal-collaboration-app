@@ -11,7 +11,7 @@ import { Modal } from "./UI.jsx";
 import "./message-image-preview.css";
 import "./drive-image-gallery.css";
 
-function DriveGalleryPhoto({ item }) {
+export function DriveGalleryPhoto({ item, loadImage }) {
   const [preview, setPreview] = useState({ url: null, error: "" });
   const [loaded, setLoaded] = useState(false);
   const [view, setView] = useState(INITIAL_IMAGE_VIEW);
@@ -162,7 +162,7 @@ function DriveGalleryPhoto({ item }) {
     let disposed = false;
     let objectUrl = null;
     setPreview({ url: null, error: "" });
-    fetchImagePreview(item.file.id, { signal: controller.signal })
+    (loadImage ? loadImage(item, controller.signal) : fetchImagePreview(item.file.id, { signal: controller.signal }))
       .then((blob) => {
         if (disposed) return;
         objectUrl = URL.createObjectURL(blob);
@@ -177,7 +177,7 @@ function DriveGalleryPhoto({ item }) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [item.file.id]);
+  }, [item.file.id, loadImage]);
 
   return (
     <>

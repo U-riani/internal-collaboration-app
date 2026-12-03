@@ -136,3 +136,35 @@ test("gallery ZIP includes only images from the requested message and enforces m
     await h.close();
   }
 });
+
+test("document preview uses download authorization, safe binary headers and bounded sizes", async () => {
+  const h = await harness();
+  try {
+    const { employee, manager } = h.users;
+    const uploaded = await h.upload(employee, "report.pdf", "%PDF-1.7 preview");
+    assert.equal(uploaded.statusCode, 201, uploaded.body);
+    const id = uploaded.json().data.id;
+    const path = "/files/" + id + "/content-preview";
+    assert.equal((await h.call(null,"GET",path)).statusCode,401);
+    assert.equal((await h.call(manager,"GET",path)).statusCode,403);
+    const preview = await h.call(employee,"GET",path);
+    assert.equal(preview.statusCode,200,preview.body);
+    assert.equal(preview.headers["content-disposition"],"attachment");
+    assert.match(preview.headers["content-type"],/^application\/octet-stream/);
+    assert.equal(preview.headers["cache-control"],"private, no-store");
+    assert.equal(preview.headers["x-content-type-options"],"nosniff");
+    assert.equal(preview.body,"%PDF-1.7 preview");
+    const type = (await h.call(employee,"GET","/approval-types")).json().data[0];
+    const approval = await h.call(employee,"POST","/approval-requests",{
+      approvalTypeId:type.id, data:{equipmentType:"Laptop",businessReason:"Document preview",estimatedCost:10}, submit:true, attachmentIds:[id],
+    });
+    assert.equal(approval.statusCode,201,approval.body);
+    assert.equal((await h.call(manager,"GET",path)).statusCode,200);
+    await h.prisma.fileObject.update({where:{id},data:{originalName:"unsafe.svg"}});
+    assert.equal((await h.call(employee,"GET",path)).statusCode,415);
+    await h.prisma.fileObject.update({where:{id},data:{originalName:"report.pdf",sizeBytes:26*1024*1024}});
+    assert.equal((await h.call(employee,"GET",path)).statusCode,413);
+    await h.prisma.fileObject.update({where:{id},data:{sizeBytes:16,scanStatus:"INFECTED"}});
+    assert.equal((await h.call(employee,"GET",path)).statusCode,403);
+  } finally {await h.close();}
+});

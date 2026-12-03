@@ -195,6 +195,27 @@ export default async function fileRoutes(app) {
       .send(stream);
   });
 
+  // This endpoint serves only bounded preview bytes, never executable inline content.
+  // The client renders allowlisted formats with native media or text-only parsers.
+  app.get("/:id/content-preview", async (request, reply) => {
+    const file = await getFile(request);
+    const extension = path.extname(file.originalName || "").toLowerCase();
+    const office = new Set([".xlsx", ".csv", ".docx", ".txt"]);
+    const media = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".pdf", ".mp4", ".webm", ".mp3", ".wav"]);
+    if (!office.has(extension) && !media.has(extension))
+      throw new HttpError(415, "FILE_PREVIEW_UNSUPPORTED", "This file type cannot be previewed");
+    const limit = (office.has(extension) ? 5 : 25) * 1024 * 1024;
+    if (Number(file.sizeBytes) > limit)
+      throw new HttpError(413, "FILE_PREVIEW_TOO_LARGE", "This file is too large to preview. Download the original instead.");
+    const stream = await app.minio.getObject(file.bucket, file.objectKey);
+    return reply
+      .header("cache-control", "private, no-store")
+      .header("x-content-type-options", "nosniff")
+      .header("content-disposition", "attachment")
+      .type("application/octet-stream")
+      .send(stream);
+  });
+
   app.get("/:id/download", async (request, reply) => {
     const file = await getFile(request);
     const stream = await app.minio.getObject(file.bucket, file.objectKey);
