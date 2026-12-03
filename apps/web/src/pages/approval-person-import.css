@@ -110,3 +110,12 @@
 }
 .approval-search-select-option span { overflow-wrap: anywhere; }
 .approval-search-select-option:hover, .approval-search-select-option.is-selected { background: var(--task-hover); }
+
+/* Optional descriptions remain subordinate to the selected option name. */
+.approval-config-option-copy { display: grid; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.approval-config-option-copy .input { width: 100%; min-width: 0; }
+.approval-config-option-row:has(.approval-config-option-copy) { align-items: flex-start; }
+.approval-config-option-description { font-size: 11px; }
+.approval-option-copy { display: grid; gap: 3px; min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.approval-option-description { display: block; font-size: 11px; font-weight: 400; color: var(--task-muted); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-search-select-option > svg, .approval-multiselect-option > svg { flex: 0 0 auto; }

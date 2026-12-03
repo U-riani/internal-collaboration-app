@@ -142,3 +142,18 @@ test("500 Select options are supported without changing single-Select payloads",
     store: { type: "select", label: "Store", options: ["Store 1", "Store 1"] },
   }));
 });
+
+test("optional descriptions preserve string option values and conditional rules", () => {
+  const configured = formSchema.parse({
+    equipment: { type:"select", label:"Equipment", options:["A","B"], optionDescriptions:[" First device ",""] },
+    accessories: { type:"multi_select", label:"Accessories", options:["X","Y"], optionDescriptions:["","Second accessory"], visibleWhen:{fieldKey:"equipment",operator:"equals",value:"A"} },
+  });
+  assert.deepEqual(configured.equipment.optionDescriptions,["First device",""]);
+  assert.doesNotThrow(()=>validateForm(configured,{equipment:"A",accessories:["Y"]}));
+  assert.doesNotThrow(()=>validateForm(configured,{equipment:"B"}));
+  assert.throws(()=>validateForm(configured,{equipment:"First device"}),/invalid value/);
+  for(const optionDescriptions of [["one"],["one","two","three"],["x".repeat(501),""]]) {
+    assert.equal(formSchema.safeParse({equipment:{...configured.equipment,optionDescriptions}}).success,false);
+  }
+  assert.equal(formSchema.safeParse({note:{type:"text",label:"Note",optionDescriptions:["bad"]}}).success,false);
+});

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
+import { optionDescriptionMap, matchesOptionSearch } from "../lib/approval-option-descriptions.js";
 
 /**
  * Controlled checkbox-based select used by Approval request forms.
@@ -8,6 +9,7 @@ import { Check, ChevronDown, X } from "lucide-react";
 export default function ApprovalMultiSelect({
   label,
   options = [],
+  optionDescriptions = [],
   values = [],
   onChange,
   required = false,
@@ -45,9 +47,8 @@ export default function ApprovalMultiSelect({
       ? selected.filter((item) => item !== option)
       : [...selected, option]);
   };
-  const visible = options.filter((option) =>
-    option.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
-  );
+  const descriptions = optionDescriptionMap(options, optionDescriptions);
+  const visible = options.filter((option) => matchesOptionSearch(option, descriptions.get(option), search));
 
   return (
     <div className="field approval-multiselect-field" ref={root}>
@@ -85,7 +86,7 @@ export default function ApprovalMultiSelect({
       </div>
       {open && (
         <div className="approval-multiselect-panel" id={listId}>
-          {options.length > 6 && (
+          {(options.length > 6 || optionDescriptions.some(Boolean)) && (
             <input
               className="input approval-multiselect-search"
               type="search"
@@ -105,11 +106,11 @@ export default function ApprovalMultiSelect({
                 >
                   <input
                     type="checkbox"
-                    aria-label={`${label}: ${option}`}
+                    aria-label={`${label}: ${option}${descriptions.get(option) ? " — " + descriptions.get(option) : ""}`}
                     checked={checked}
                     onChange={() => toggle(option)}
                   />
-                  <span>{option}</span>
+                  <span className="approval-option-copy"><span>{option}</span>{descriptions.get(option) && <small className="approval-option-description">{descriptions.get(option)}</small>}</span>
                   {checked && <Check size={15} aria-hidden="true" />}
                 </label>
               );

@@ -23,7 +23,7 @@ describe("Group Add Task and New Request design-system regression", () => {
     expect(approvalsPage).toContain('className="approval-request-fields"');
     expect(approvalsPage).toContain('className="input app-modern-select approval-request-type"');
     expect(approvalsPage).toContain('className="input app-modern-select"');
-    expect(approvalsPage).toContain('className="input approval-request-title"');
+    expect(approvalsPage).not.toContain('className="input approval-request-title"');
     expect(approvalsPage).toContain('className="input approval-request-file"');
     expect(approvalsPage).toContain('className="approval-request-checkbox h-5 w-5"');
     expect(approvalsPage).toContain('className="form-actions approval-request-actions"');
@@ -33,15 +33,15 @@ describe("Group Add Task and New Request design-system regression", () => {
     expect(approvalsPage).toContain('onSubmit={(e) => {');
     expect(approvalsPage).toContain('save.mutate(true);');
     expect(approvalsPage).toContain('onClick={() => save.mutate(false)}');
-    expect(approvalsPage).toContain('data: values,');
+    expect(approvalsPage).toContain('const data = await uploadFieldValues(schema, values, attachmentUploads.current);');
     expect(approvalsPage).toContain('attachmentIds: await uploadFiles(files, attachmentUploads.current)');
     expect(approvalsPage).toContain('onChange={addFiles}');
     expect(approvalsPage).toContain('onRemove={removeFile}');
-    expect(approvalsPage).toContain('<FormFields schema={schema} values={values} setValues={setValues} />');
+    expect(approvalsPage).toContain('<FormFields schema={schema} values={values} setValues={setValues}');
   });
 
   it("keeps Save draft readable and prevents hover changes while disabled", () => {
-    expect(approvalsPage).toContain('disabled={save.isPending || !typeId || title.trim().length < 2}');
+    expect(approvalsPage).toContain('disabled={save.isPending || tooManyFiles || !typeId || !schema}');
     expect(approvalsPage).toContain('onClick={() => save.mutate(false)}');
     expect(approvalStyles).toContain('.app-theme-dark .approval-request-actions .btn-secondary:hover:not(:disabled)');
     expect(approvalStyles).toContain('.app-theme-dark .approval-request-actions .btn-secondary:disabled:hover');

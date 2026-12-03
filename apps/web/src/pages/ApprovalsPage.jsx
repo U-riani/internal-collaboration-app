@@ -7,6 +7,7 @@ import {
   FileCheck2,
   Settings2,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Columns3,
   FolderPlus,
@@ -23,12 +24,16 @@ import {
   Ban,
 } from "lucide-react";
 import { api, uploadFiles } from "../lib/api.js";
+import { conditionalRuleError, visibleFieldEntries, stripHiddenFields, orderedFieldEntries } from "../lib/approval-conditional-fields.js";
+import { moveField } from "../lib/approval-field-order.js";
+import { alignedOptionDescriptions, hasOptionDescriptions } from "../lib/approval-option-descriptions.js";
 import ApprovalWorkflowEditor, { fromLegacySteps } from "../components/ApprovalWorkflowEditor.jsx";
 import ApprovalMultiSelect from "../components/ApprovalMultiSelect.jsx";
 import ApprovalPersonSelect from "../components/ApprovalPersonSelect.jsx";
 import ApprovalSearchSelect from "../components/ApprovalSearchSelect.jsx";
 import ApprovalOptionsImport from "../components/ApprovalOptionsImport.jsx";
-import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
+import { useSelectedFiles } from "../components/SelectedFiles.jsx";
+import ApprovalAttachments from "../components/ApprovalAttachments.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import PageHeader from "../components/PageHeader.jsx";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
@@ -39,7 +44,6 @@ import {
   Badge,
   Empty,
   Loading,
-  Attachments,
   Avatar,
   prettyDate,
 } from "../components/UI.jsx";
@@ -73,8 +77,6 @@ const APPROVAL_SORT_OPTIONS = [
   ["manual", "Default / manual"],
   ["created_desc", "Created · newest"],
   ["created_asc", "Created · oldest"],
-  ["title_asc", "Title · A to Z"],
-  ["title_desc", "Title · Z to A"],
   ["requester_asc", "Requester · A to Z"],
   ["requester_desc", "Requester · Z to A"],
   ["type_asc", "Request type · A to Z"],
@@ -126,13 +128,79 @@ function regexError(field, value) {
   catch { return "Invalid validation pattern. Contact your administrator."; }
 }
 
-function FormFields({ schema, values, setValues, people = [], draft = false }) {
-  const updateField = (key, value) => { setValues((previous) => ({ ...previous, [key]: value })); };
+const MAX_FIELD_FILES = 10;
+const MAX_REQUEST_FILES = 50;
+function fileFieldIds(schema, data) {
+  return new Set(Object.entries(schema || {}).flatMap(([key, field]) =>
+    field.type === "file" && Array.isArray(data?.[key]) ? data[key] : []
+  ));
+}
+function fileLinks(ids, attachments) {
+  const byId = new Map((attachments || []).map((link) => [link.fileId ?? link.file?.id, link]));
+  return Array.from(ids || []).map((id) => byId.get(id)).filter(Boolean);
+}
+function ApprovalFileField({ field, fieldKey, value, attachments, onChange, disabled, draft }) {
+  const [error, setError] = useState("");
+  const selected = Array.isArray(value) ? value : [];
+  const saved = selected.filter((entry) => typeof entry === "string");
+  const local = selected.filter((entry) => typeof entry !== "string");
+  const links = fileLinks(saved, attachments);
+  function add(event) {
+    const incoming = Array.from(event.target.files || []);
+    event.target.value = "";
+    const next = [...selected];
+    for (const file of incoming) {
+      if (!next.some((entry) => typeof entry !== "string" && entry.name === file.name && entry.size === file.size && entry.lastModified === file.lastModified)) next.push(file);
+    }
+    if (next.length > MAX_FIELD_FILES) {
+      setError("You can attach up to 10 files per field.");
+      return;
+    }
+    setError("");
+    onChange(next);
+  }
+  return (
+    <div className="field approval-file-field">
+      <label htmlFor={`approval-file-${fieldKey}`}>{field.label}{field.required && !draft ? " *" : ""}</label>
+      <input id={`approval-file-${fieldKey}`} type="file" multiple className="input approval-request-file"
+        disabled={disabled || selected.length >= MAX_FIELD_FILES} onChange={add} />
+      <span className="approval-field-regex-help">Images, documents and other attachments · {selected.length}/{MAX_FIELD_FILES} files</span>
+      <ApprovalAttachments items={links} files={local} disabled={disabled}
+        onRemoveSaved={(id) => { setError(""); onChange(selected.filter((entry) => entry !== id)); }}
+        onRemove={(index) => { setError(""); onChange(selected.filter((entry) => entry !== local[index])); }} />
+      {saved.filter(id => !links.some(link => (link.fileId ?? link.file?.id) === id)).map(id => (
+        <div key={id} className="approval-file-saved"><span>Previously uploaded file</span>
+          <button type="button" className="icon-btn" aria-label="Remove unavailable file" disabled={disabled}
+            onClick={() => onChange(selected.filter(entry => entry !== id))}><X size={14}/></button></div>
+      ))}
+      {error && <p role="alert" className="approval-field-validation-error">{error}</p>}
+    </div>
+  );
+}
+async function uploadFieldValues(schema, values, cache) {
+  const result = { ...values };
+  const entries = visibleFieldEntries(schema, values).filter(([, field]) => field.type === "file");
+  const pending = entries.flatMap(([key]) => (Array.isArray(values[key]) ? values[key] : []).filter((entry) => typeof entry !== "string"));
+  await uploadFiles(pending, cache);
+  for (const [key] of entries) {
+    if (!Array.isArray(values[key])) continue;
+    result[key] = values[key].map((entry) => typeof entry === "string" ? entry : cache.get(entry));
+  }
+  return result;
+}
+
+function FormFields({ schema, values, setValues, people = [], draft = false, attachments = [], disabled = false }) {
+  const updateField = (key, value) => {
+    setValues((previous) => stripHiddenFields(schema, { ...previous, [key]: value }));
+  };
   return (
     <>
-      {Object.entries(schema || {}).map(([key, field]) => (
+      {visibleFieldEntries(schema, values).map(([key, field]) => (
         <Fragment key={key}>
-          {field.type === "assigned_persons" ? (
+          {field.type === "file" ? (
+            <ApprovalFileField field={field} fieldKey={key} value={values[key]} attachments={attachments}
+              onChange={(value) => updateField(key, value)} disabled={disabled} draft={draft} />
+          ) : field.type === "assigned_persons" ? (
             <ApprovalPersonSelect
               label={field.label}
               value={values[key]}
@@ -141,13 +209,14 @@ function FormFields({ schema, values, setValues, people = [], draft = false }) {
               required={field.required && !draft}
               onChange={(value) => updateField(key, value)}
             />
-          ) : field.type === "select" && (field.options?.length || 0) > 25 ? (
-            <ApprovalSearchSelect label={field.label} options={field.options} value={values[key] || ""}
+          ) : field.type === "select" && ((field.options?.length || 0) > 25 || hasOptionDescriptions(field)) ? (
+            <ApprovalSearchSelect label={field.label} options={field.options} optionDescriptions={field.optionDescriptions} value={values[key] || ""}
               required={field.required && !draft} onChange={(value) => updateField(key, value)} />
           ) : field.type === "multi_select" ? (
             <ApprovalMultiSelect
               label={field.label}
               options={field.options || []}
+              optionDescriptions={field.optionDescriptions}
               values={values[key]}
               required={field.required && !draft}
               onChange={(selected) => updateField(key, selected)}
@@ -206,6 +275,64 @@ function FormFields({ schema, values, setValues, people = [], draft = false }) {
     </>
   );
 }
+function ConditionalVisibilityEditor({ fields, index, onChange }) {
+  const field = fields[index];
+  const rule = field.visibleWhen;
+  const candidates = fields.filter((candidate, i) => i !== index && candidate.key && ["select", "multi_select", "checkbox"].includes(candidate.type));
+  const source = candidates.find((candidate) => candidate.key === rule?.fieldKey);
+  const operator = source?.type === "multi_select" ? "contains" : "equals";
+  const checkboxSource = source?.type === "checkbox";
+  const validOption = checkboxSource ? typeof rule?.value === "boolean" : source?.options?.includes(rule?.value);
+  const schema = Object.fromEntries(fields.map((item) => [item.key, item]));
+  const error = rule ? conditionalRuleError(schema, field.key) : null;
+  return (
+    <div className="approval-conditional-visibility">
+      <label className="task-filter-choice approval-config-required">
+        <input type="checkbox" checked={Boolean(rule)} disabled={!rule && !candidates.length}
+          onChange={(event) => onChange(event.target.checked ? { fieldKey: "", operator: "equals", value: "" } : undefined)} />
+        <span>Conditional visibility</span>
+      </label>
+      {!rule && !candidates.length && <span className="approval-field-regex-help">Add a Select, Multi Select or Checkbox field to configure a condition.</span>}
+      {rule && (
+        <>
+          <div className="approval-conditional-controls">
+            <label>
+              <span>Show this field when</span>
+              <select className="input app-modern-select" required value={source?.key || ""}
+                onChange={(event) => {
+                  const trigger = candidates.find((candidate) => candidate.key === event.target.value);
+                  onChange({ fieldKey: event.target.value, operator: trigger?.type === "multi_select" ? "contains" : "equals", value: "" });
+                }}>
+                <option value="">Choose a field…</option>
+                {candidates.map((candidate) => <option key={candidate.key} value={candidate.key}>{candidate.label || candidate.key} ({candidate.key})</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Condition</span>
+              <select className="input app-modern-select" value={source ? operator : ""} disabled>
+                {!source && <option value="">Choose a field first</option>}
+                {source && <option value={operator}>{operator === "contains" ? "Contains" : "Equals"}</option>}
+              </select>
+            </label>
+            <label>
+              <span>{checkboxSource ? "Checkbox state" : "Option"}</span>
+              <select className="input app-modern-select" required disabled={!source} value={validOption ? String(rule.value) : ""}
+                onChange={(event) => onChange({ fieldKey: source.key, operator, value: checkboxSource && event.target.value !== "" ? event.target.value === "true" : event.target.value })}>
+                <option value="">Choose {checkboxSource ? "a state" : "an option"}…</option>
+                {checkboxSource ? (
+                  <><option value="true">Checked</option><option value="false">Unchecked</option></>
+                ) : (source?.options || []).filter(Boolean).map((option, i) => <option key={i} value={option}>{option}</option>)}
+              </select>
+            </label>
+          </div>
+          <span className="approval-field-regex-help">Only visible fields are validated and saved. Hidden values are cleared.</span>
+          {error && <p role="alert" className="approval-field-validation-error">{error}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function nextFieldKey(fields) {
   let n = fields.length + 1;
   while (fields.some((field) => field.key === `field${n}`)) n += 1;
@@ -217,24 +344,35 @@ function Configure({ existing, onClose }) {
   const [name, setName] = useState(existing?.name || "");
   const [code, setCode] = useState(existing?.code || "");
   const [description, setDescription] = useState(existing?.description || "");
-  const [importFieldIndex, setImportFieldIndex] = useState(null);
-  const [expandedOptionFieldIndex, setExpandedOptionFieldIndex] = useState(null);
+  const [importFieldId, setImportFieldId] = useState(null);
+  const [expandedOptionFieldId, setExpandedOptionFieldId] = useState(null);
+  const nextEditorId = useRef(0);
+  const draggedField = useRef(null);
+  const [draggingFieldId, setDraggingFieldId] = useState(null);
+  const [dropFieldId, setDropFieldId] = useState(null);
   const [fields, setFields] = useState(() =>
     existing
-      ? Object.entries(existing.formSchema || {}).map(([key, field]) => ({
+      ? orderedFieldEntries(existing.formSchema).map(([key, field]) => ({
           key,
           ...field,
+          editorId: `existing-${key}`,
           validationEnabled: Boolean(field.validationRegex),
         }))
       : [
           {
             key: "field1",
+            editorId: "initial-field",
             label: "Reason",
             type: "textarea",
             required: true,
           },
         ],
   );
+  const move = (editorId, offset) => setFields((current) => moveField(current, editorId, current.findIndex((field) => field.editorId === editorId) + offset));
+  const finishFieldDrag = () => { draggedField.current = null; setDraggingFieldId(null); setDropFieldId(null); };
+  const fieldSchema = Object.fromEntries(fields.map((field) => [field.key, field]));
+  const duplicateFieldKeys = new Set(fields.map((field) => field.key)).size !== fields.length;
+  const invalidConditions = fields.some((field) => conditionalRuleError(fieldSchema, field.key));
   const [workflow, setWorkflow] = useState(() =>
     existing?.workflowDefinition || fromLegacySteps(existing?.steps),
   );
@@ -251,17 +389,22 @@ function Configure({ existing, onClose }) {
           code,
           description: description || undefined,
           formSchema: Object.fromEntries(
-            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage }) => [
+            fields.map(({ key, label, type, required, options, optionDescriptions, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }, position) => [
               key,
               {
                 label,
                 type,
                 required,
-                ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons"].includes(type) ? {
+                position,
+                ...(visibleWhen ? { visibleWhen } : {}),
+                ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons", "file"].includes(type) ? {
                   validationRegex,
                   ...(validationMessage ? { validationMessage } : {}),
                 } : {}),
-                ...(["select", "multi_select"].includes(type) ? { options } : {}),
+                ...(["select", "multi_select"].includes(type) ? {
+                  options,
+                  ...(hasOptionDescriptions({ optionDescriptions }) ? { optionDescriptions: alignedOptionDescriptions(options, optionDescriptions).map((description) => description.trim()) } : {}),
+                } : {}),
                 ...(type === "assigned_persons" ? { selectionMode: selectionMode || "single" } : {}),
               },
             ]),
@@ -299,7 +442,7 @@ function Configure({ existing, onClose }) {
         className="task-form approval-config-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!save.isPending) save.mutate();
+          if (!save.isPending && !duplicateFieldKeys && !invalidConditions) save.mutate();
         }}
       >
         <div className="task-form-scroll approval-config-scroll">
@@ -352,11 +495,44 @@ function Configure({ existing, onClose }) {
           <section className="approval-config-section" aria-label="Request form">
             <div className="approval-config-section-heading">
               <h3>Request form</h3>
-              <span className="approval-config-section-hint">Define intake inputs</span>
+              <span className="approval-config-section-hint">Define and reorder intake inputs</span>
             </div>
             <div className="approval-config-items">
               {fields.map((field, index) => (
-                <div className="approval-config-field-card" key={index}>
+                <div className={`approval-config-field-card ${draggingFieldId === field.editorId ? "approval-field-dragging" : ""} ${dropFieldId === field.editorId && draggingFieldId !== field.editorId ? "approval-field-drop-target" : ""}`}
+                  key={field.editorId}
+                  onDragOver={(event) => {
+                    if (!draggedField.current) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropFieldId(field.editorId);
+                  }}
+                  onDrop={(event) => {
+                    const source = draggedField.current;
+                    if (!source) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFields((current) => moveField(current, source, current.findIndex((item) => item.editorId === field.editorId)));
+                    finishFieldDrag();
+                  }}>
+                  <div className="approval-field-order-bar">
+                    <button type="button" className="icon-btn approval-field-drag-handle" draggable
+                      aria-label={`Drag field ${index + 1} to reorder`} title="Drag to reorder field"
+                      onDragStart={(event) => {
+                        draggedField.current = field.editorId;
+                        setDraggingFieldId(field.editorId);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", field.editorId);
+                      }}
+                      onDragEnd={finishFieldDrag}><GripVertical size={16} /></button>
+                    <span>Field {index + 1}</span>
+                    <div className="approval-field-order-buttons">
+                      <button type="button" className="icon-btn" disabled={index === 0}
+                        aria-label={`Move field ${index + 1} up`} title="Move up" onClick={() => move(field.editorId, -1)}><ChevronUp size={16} /></button>
+                      <button type="button" className="icon-btn" disabled={index === fields.length - 1}
+                        aria-label={`Move field ${index + 1} down`} title="Move down" onClick={() => move(field.editorId, 1)}><ChevronDown size={16} /></button>
+                    </div>
+                  </div>
                   <div className="approval-config-field-stack">
                     <input
                       className="input"
@@ -367,11 +543,18 @@ function Configure({ existing, onClose }) {
                       pattern="[A-Za-z][A-Za-z0-9_]*"
                       value={field.key}
                       onChange={(event) =>
-                        setFields(
-                          fields.map((current, i) =>
-                            index === i ? { ...current, key: event.target.value } : current,
-                          ),
-                        )
+                        setFields((previous) => {
+                          const oldKey = previous[index].key;
+                          const newKey = event.target.value;
+                          const unique = previous.filter((current) => current.key === oldKey).length === 1;
+                          return previous.map((current, i) => {
+                            if (index === i) return { ...current, key: newKey };
+                            if (unique && current.visibleWhen?.fieldKey === oldKey) {
+                              return { ...current, visibleWhen: { ...current.visibleWhen, fieldKey: newKey } };
+                            }
+                            return current;
+                          });
+                        })
                       }
                     />
                     <input
@@ -399,7 +582,7 @@ function Configure({ existing, onClose }) {
                               ? {
                                   ...current,
                                   type: event.target.value,
-                                  ...(["checkbox", "assigned_persons"].includes(event.target.value) ? { validationEnabled: false } : {}),
+                                  ...(["checkbox", "assigned_persons", "file"].includes(event.target.value) ? { validationEnabled: false } : {}),
                                   ...(event.target.value === "assigned_persons" ? { selectionMode: current.selectionMode || "single" } : {}),
                                   ...(["select", "multi_select"].includes(event.target.value)
                                     ? {
@@ -407,16 +590,16 @@ function Configure({ existing, onClose }) {
                                           ? current.options
                                           : ["Option 1"],
                                       }
-                                    : { options: undefined }),
+                                    : { options: undefined, optionDescriptions: undefined }),
                                 }
                               : current,
                           ),
                         )
                       }
                     >
-                      {["text", "textarea", "number", "date", "select", "multi_select", "assigned_persons", "checkbox"].map((type) => (
+                      {["text", "textarea", "number", "date", "select", "multi_select", "assigned_persons", "checkbox", "file"].map((type) => (
                         <option key={type} value={type}>
-                          {type === "multi_select" ? "Multi Select" : type === "assigned_persons" ? "Assigned Person(s)" : type}
+                          {type === "multi_select" ? "Multi Select" : type === "assigned_persons" ? "Assigned Person(s)" : type === "file" ? "File" : type}
                         </option>
                       ))}
                     </select>
@@ -448,6 +631,9 @@ function Configure({ existing, onClose }) {
                     </button>
                   </div>
 
+                  <ConditionalVisibilityEditor fields={fields} index={index}
+                    onChange={(visibleWhen) => setFields((previous) => previous.map((current, i) => i === index ? { ...current, visibleWhen } : current))} />
+
                   {field.type === "assigned_persons" && (
                     <label className="approval-person-mode">
                       <span>Selection mode</span>
@@ -461,7 +647,7 @@ function Configure({ existing, onClose }) {
                       <span className="approval-config-help">Choose employees from the existing People directory. This field does not assign approval reviewers.</span>
                     </label>
                   )}
-                  {!["checkbox", "assigned_persons"].includes(field.type) && (
+                  {!["checkbox", "assigned_persons", "file"].includes(field.type) && (
                     <div className="approval-field-regex">
                       <label className="task-filter-choice approval-config-required">
                         <input type="checkbox" checked={Boolean(field.validationEnabled)}
@@ -490,7 +676,7 @@ function Configure({ existing, onClose }) {
                         <div className="approval-config-option-buttons">
                         <button type="button" className="btn-secondary approval-config-secondary"
                           aria-label={`Import options for field ${index + 1}`}
-                          onClick={() => setImportFieldIndex(importFieldIndex === index ? null : index)}>
+                          onClick={() => setImportFieldId(importFieldId === field.editorId ? null : field.editorId)}>
                           Import from Excel
                         </button>
                         <button
@@ -501,7 +687,7 @@ function Configure({ existing, onClose }) {
                             setFields(
                               fields.map((current, i) =>
                                 index === i
-                                  ? { ...current, options: [...(current.options || []), ""] }
+                                  ? { ...current, options: [...(current.options || []), ""], optionDescriptions: [...alignedOptionDescriptions(current.options, current.optionDescriptions), ""] }
                                   : current,
                               ),
                             )
@@ -512,19 +698,21 @@ function Configure({ existing, onClose }) {
                         </button>
                         </div>
                       </div>
-                      {importFieldIndex === index && (
+                      {importFieldId === field.editorId && (
                         <ApprovalOptionsImport
                           fieldLabel={field.label || field.key}
                           currentOptions={field.options || []}
-                          onClose={() => setImportFieldIndex(null)}
-                          onImport={(options) => setFields((previous) => previous.map((current, i) =>
-                            i === index ? { ...current, options } : current
+                          currentDescriptions={field.optionDescriptions || []}
+                          onClose={() => setImportFieldId(null)}
+                          onImport={(options, optionDescriptions) => setFields((previous) => previous.map((current) =>
+                            current.editorId === field.editorId ? { ...current, options, optionDescriptions } : current
                           ))}
                         />
                       )}
                       <div className="approval-config-option-list">
-                        {(expandedOptionFieldIndex === index ? (field.options || ["Option 1"]) : (field.options || ["Option 1"]).slice(0, 30)).map((option, optionIndex) => (
+                        {(expandedOptionFieldId === field.editorId ? (field.options || ["Option 1"]) : (field.options || ["Option 1"]).slice(0, 30)).map((option, optionIndex) => (
                           <div className="approval-config-option-row" key={optionIndex}>
+                            <div className="approval-config-option-copy">
                             <input
                               className="input"
                               aria-label={`Field ${index + 1} option ${optionIndex + 1}`}
@@ -546,6 +734,13 @@ function Configure({ existing, onClose }) {
                                 )
                               }
                             />
+                            <input className="input approval-config-option-description" maxLength={500}
+                              aria-label={`Field ${index + 1} option ${optionIndex + 1} description`}
+                              placeholder="Description (optional)" value={field.optionDescriptions?.[optionIndex] || ""}
+                              onChange={(event) => setFields((previous) => previous.map((current) =>
+                                current.editorId === field.editorId ? { ...current, optionDescriptions: alignedOptionDescriptions(current.options, current.optionDescriptions).map((description, i) => i === optionIndex ? event.target.value : description) } : current
+                              ))} />
+                            </div>
                             {(field.options || []).length > 1 && (
                               <button
                                 type="button"
@@ -558,6 +753,7 @@ function Configure({ existing, onClose }) {
                                         ? {
                                             ...current,
                                             options: (current.options || []).filter((_, j) => j !== optionIndex),
+                                            optionDescriptions: alignedOptionDescriptions(current.options, current.optionDescriptions).filter((_, j) => j !== optionIndex),
                                           }
                                         : current,
                                     ),
@@ -572,8 +768,8 @@ function Configure({ existing, onClose }) {
                       </div>
                       {(field.options || []).length > 30 && (
                         <button type="button" className="btn-secondary approval-config-secondary"
-                          onClick={() => setExpandedOptionFieldIndex(expandedOptionFieldIndex === index ? null : index)}>
-                          {expandedOptionFieldIndex === index ? "Show first 30 options" : `Show all ${field.options.length} options`}
+                          onClick={() => setExpandedOptionFieldId(expandedOptionFieldId === field.editorId ? null : field.editorId)}>
+                          {expandedOptionFieldId === field.editorId ? "Show first 30 options" : `Show all ${field.options.length} options`}
                         </button>
                       )}
                     </div>
@@ -589,6 +785,7 @@ function Configure({ existing, onClose }) {
                   ...fields,
                   {
                     key: nextFieldKey(fields),
+                    editorId: `new-${++nextEditorId.current}`,
                     label: "",
                     type: "text",
                     required: false,
@@ -608,6 +805,7 @@ function Configure({ existing, onClose }) {
             </div>
             <ApprovalWorkflowEditor workflow={workflow} onChange={setWorkflow} users={users.data || []} />
           </section>
+          {duplicateFieldKeys && <p role="alert" className="approval-field-validation-error">Field keys must be unique.</p>}
           <ErrorBox error={save.error} />
         </div>
         <div className="task-form-footer approval-config-footer">
@@ -616,7 +814,7 @@ function Configure({ existing, onClose }) {
               ? "Existing requests keep their saved workflow."
               : "Define your fields and approval steps before saving."}
           </span>
-          <button className="btn-primary" type="submit" disabled={save.isPending}>
+          <button className="btn-primary" type="submit" disabled={save.isPending || duplicateFieldKeys || invalidConditions}>
             {save.isPending
               ? "Saving…"
               : existing
@@ -883,7 +1081,6 @@ function ApprovalGroupForm({ existing, onClose }) {
 function RequestForm({ existing, onClose }) {
   const qc = useQueryClient();
   const [typeId, setTypeId] = useState(existing?.approvalTypeId || "");
-  const [title, setTitle] = useState(existing?.title || "");
   const [values, setValues] = useState(existing?.data || {});
   const { files, addFiles, removeFile, selectionError } = useSelectedFiles(10);
   const attachmentUploads = useRef(new Map());
@@ -892,39 +1089,49 @@ function RequestForm({ existing, onClose }) {
     queryFn: () => api("/approval-types").then((r) => r.data),
   });
   const type = types.data?.find((x) => x.id === typeId);
-  const schema = existing?.workflowSnapshot?.formSchema || type?.formSchema;
-  const needsPeople = Object.values(schema || {}).some((field) => field.type === "assigned_persons");
+  const schema = existing?.workflowSnapshot?.formSchema || existing?.approvalType?.formSchema || type?.formSchema;
+  const activeFields = visibleFieldEntries(schema, values);
+  const needsPeople = activeFields.some(([, field]) => field.type === "assigned_persons");
   const peopleQuery = useQuery({
     queryKey: ["approval-active-people"],
     queryFn: () => api("/users?status=ACTIVE").then((response) => response.data),
     enabled: needsPeople,
   });
-  const hasMissingRequiredPeople = Object.entries(schema || {}).some(([key, field]) =>
+  const hasMissingRequiredFiles = activeFields.some(([key, field]) => field.type === "file" && field.required && (!Array.isArray(values[key]) || !values[key].length));
+  const initialFieldIds = new Set([...fileFieldIds(schema, existing?.data), ...fileFieldIds(schema, existing?.workflowSnapshot?.roundData), ...(existing?.rounds || []).flatMap((round) => [...fileFieldIds(schema, round.data)])]);
+  const generalFileCount = existing ? (existing.attachments || []).filter((link) => !initialFieldIds.has(link.fileId ?? link.file?.id)).length : files.length;
+  const tooManyFiles = generalFileCount + fileFieldIds(schema, stripHiddenFields(schema, values)).size > MAX_REQUEST_FILES;
+  const hasMissingRequiredPeople = activeFields.some(([key, field]) =>
     field.type === "assigned_persons" && field.required &&
     (field.selectionMode === "multiple"
       ? !Array.isArray(values[key]) || values[key].length === 0
       : typeof values[key] !== "string" || !values[key])
   );
-  const hasMissingRequiredLongSelect = Object.entries(schema || {}).some(([key, field]) =>
-    field.type === "select" && field.required && (field.options?.length || 0) > 25 && !values[key]
+  const hasMissingRequiredLongSelect = activeFields.some(([key, field]) =>
+    field.type === "select" && field.required && ((field.options?.length || 0) > 25 || hasOptionDescriptions(field)) && !values[key]
   );
-  const hasInvalidRegex = Object.entries(schema || {}).some(([key, field]) => Boolean(regexError(field, values[key])));
-  const hasMissingRequiredMultiSelect = Object.entries(schema || {}).some(
+  const hasInvalidRegex = activeFields.some(([key, field]) => Boolean(regexError(field, values[key])));
+  const hasMissingRequiredMultiSelect = activeFields.some(
     ([key, field]) => field.type === "multi_select" && field.required &&
       (!Array.isArray(values[key]) || values[key].length === 0),
   );
-  const liveValues = useRef({ typeId, title, values });
-  liveValues.current = { typeId, title, values };
+  const liveValues = useRef({ typeId, values, schema });
+  const cleanValues = stripHiddenFields(schema, values);
+  const checkboxTriggers = new Set(Object.values(schema || {}).map((field) => field.visibleWhen?.fieldKey).filter(Boolean));
+  for (const [key, field] of activeFields) {
+    if (field.type === "checkbox" && checkboxTriggers.has(key) && cleanValues[key] == null) cleanValues[key] = false;
+  }
+  liveValues.current = { typeId, values: cleanValues, schema };
   const save = useMutation({
     mutationFn: async (submit) => {
       // Mutations may retain an older render callback while inputs are changing.
-      const { typeId, title, values } = liveValues.current;
+      const { typeId, values, schema } = liveValues.current;
+      const data = await uploadFieldValues(schema, values, attachmentUploads.current);
       if (existing) {
         await api(`/approval-requests/${existing.id}`, {
           method: "PATCH",
           body: JSON.stringify({
-            title,
-            data: values,
+            data,
             revision: existing.revision,
           }),
         });
@@ -940,8 +1147,7 @@ function RequestForm({ existing, onClose }) {
           method: "POST",
           body: JSON.stringify({
             approvalTypeId: typeId,
-            title,
-            data: values,
+            data,
             submit,
             attachmentIds: await uploadFiles(files, attachmentUploads.current),
           }),
@@ -971,7 +1177,7 @@ function RequestForm({ existing, onClose }) {
         className="approval-request-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
+          if (typeId && schema && !tooManyFiles && !hasMissingRequiredFiles && !hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
         }}
       >
         <div className="approval-request-fields">
@@ -994,16 +1200,10 @@ function RequestForm({ existing, onClose }) {
               ))}
             </select>
           </Field>
-          <Field
-            label="Title"
-            className="input approval-request-title"
-            required
-            minLength={2}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []} />
+          <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []}
+            attachments={existing?.attachments || []} disabled={save.isPending} />
           {needsPeople && peopleQuery.isError && <p role="alert" className="approval-field-validation-error">Could not load the employee directory. Please retry.</p>}
+          {existing && generalFileCount > 0 && <div className="field"><span>Attachments</span><ApprovalAttachments items={(existing.attachments || []).filter(link => !initialFieldIds.has(link.fileId ?? link.file?.id))} /></div>}
           {!existing && (
             <>
               <Field
@@ -1014,7 +1214,7 @@ function RequestForm({ existing, onClose }) {
                 disabled={save.isPending}
                 onChange={addFiles}
               />
-              <SelectedFiles
+              <ApprovalAttachments
                 files={files}
                 onRemove={removeFile}
                 disabled={save.isPending}
@@ -1022,18 +1222,19 @@ function RequestForm({ existing, onClose }) {
               />
             </>
           )}
+          {tooManyFiles && <p role="alert" className="approval-field-validation-error">Use at most 50 files per request.</p>}
           <ErrorBox error={selectionError || save.error} />
         </div>
         <div className="form-actions approval-request-actions">
           <button
             className="btn-secondary"
             type="button"
-            disabled={save.isPending || !typeId || title.trim().length < 2}
+            disabled={save.isPending || tooManyFiles || !typeId || !schema}
             onClick={() => save.mutate(false)}
           >
             Save draft
           </button>
-          <button className="btn-primary" disabled={save.isPending || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
+          <button className="btn-primary" disabled={save.isPending || !typeId || !schema || tooManyFiles || hasMissingRequiredFiles || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
             Submit request
           </button>
         </div>
@@ -1086,7 +1287,12 @@ export function RequestDetail({ item, onClose }) {
   const canAct = item.status === "PENDING" && current?.approverId === user.id;
   const schema =
     item.workflowSnapshot?.formSchema || item.approvalType.formSchema;
-  const hasPeopleFields = Object.values(schema || {}).some((field) => field.type === "assigned_persons");
+  const detailFields = item.workflowSnapshot?.formSchema
+    ? visibleFieldEntries(schema, item.data)
+    : orderedFieldEntries(schema);
+  const allFieldFileIds = new Set([...fileFieldIds(schema, item.data), ...fileFieldIds(schema, item.workflowSnapshot?.roundData), ...(item.rounds || []).flatMap((round) => [...fileFieldIds(schema, round.data)])]);
+  const genericAttachments = (item.attachments || []).filter((link) => !allFieldFileIds.has(link.fileId ?? link.file?.id));
+  const hasPeopleFields = detailFields.some(([, field]) => field.type === "assigned_persons");
   const peopleQuery = useQuery({
     queryKey: ["approval-all-people"],
     queryFn: () => api("/users").then((response) => response.data),
@@ -1136,7 +1342,7 @@ export function RequestDetail({ item, onClose }) {
       item.steps.some((step) => step.approverId === user.id));
 
   return (
-    <Modal title={item.title} onClose={onClose} wide>
+    <Modal title={item.workflowSnapshot?.type?.name || item.approvalType.name} onClose={onClose} wide>
       <div className="task-detail approval-detail">
         <div className="task-detail-intro approval-detail-intro">
           <div className="approval-detail-request-meta">
@@ -1149,7 +1355,6 @@ export function RequestDetail({ item, onClose }) {
                 <span className="approval-detail-requester">{item.requester.displayName}</span>
               </span>
               <span className="approval-detail-meta-separator" aria-hidden="true">·</span>
-              <span>{item.workflowSnapshot?.type?.name || item.approvalType.name}</span>
               <span className="approval-detail-version">
                 v{item.workflowSnapshot?.type?.version || item.approvalTypeVersion}
               </span>
@@ -1187,14 +1392,16 @@ export function RequestDetail({ item, onClose }) {
           </div>
         </div>
 
-        {Object.entries(schema || {}).length > 0 && (
+        {detailFields.length > 0 && (
           <section className="task-detail-section approval-detail-fields" aria-label="Request fields">
             <div className="approval-detail-fields-grid">
-              {Object.entries(schema).map(([key, field]) => (
+              {detailFields.map(([key, field]) => (
                 <div className="approval-detail-field" key={key}>
                   <p className="approval-detail-field-label">{field.label}</p>
                   <div className="approval-detail-field-value">
-                    {field.type === "assigned_persons" ? (
+                    {field.type === "file" ? (
+                      fileLinks(item.data[key], item.attachments).length ? <ApprovalAttachments items={fileLinks(item.data[key], item.attachments)} /> : "—"
+                    ) : field.type === "assigned_persons" ? (
                       <div className="approval-detail-person-values">
                         {(Array.isArray(item.data[key]) ? item.data[key] : item.data[key] ? [item.data[key]] : []).map((id) => {
                           const person = peopleById.get(id);
@@ -1226,7 +1433,13 @@ export function RequestDetail({ item, onClose }) {
         )}
 
         <div className="approval-detail-attachments">
-          <Attachments items={item.attachments} />
+          <ApprovalAttachments items={genericAttachments} />
+          {item.status === "CHANGES_REQUESTED" && fileFieldIds(schema, item.workflowSnapshot?.roundData).size > 0 && (
+            <details className="approval-detail-history">
+              <summary>Files from last submitted version</summary>
+              <ApprovalAttachments items={fileLinks(fileFieldIds(schema, item.workflowSnapshot.roundData), item.attachments)} />
+            </details>
+          )}
         </div>
 
         <section className="approval-detail-progress" aria-label="Approval progress">
@@ -1379,6 +1592,10 @@ export function RequestDetail({ item, onClose }) {
               {item.rounds.map((round, index) => (
                 <div key={index} className="approval-detail-round">
                   <strong>Round {index + 1}</strong>
+                  {orderedFieldEntries(schema).filter(([, field]) => field.type === "file").map(([key, field]) => {
+                    const links = fileLinks(round.data?.[key], item.attachments);
+                    return links.length ? <div key={key}><p>{field.label}</p><ApprovalAttachments items={links} /></div> : null;
+                  })}
                   {round.steps.map((step) => (
                     <p key={step.id}>
                       {step.stepName}: {step.status.toLowerCase()}{" "}
@@ -1551,7 +1768,7 @@ export default function ApprovalsPage() {
         (involvement === "involved" && involved);
       const textMatch =
         !normalized ||
-        `${request.title} ${typeName} ${request.requester.displayName}`
+        `${typeName} ${request.requester.displayName}`
           .toLowerCase()
           .includes(normalized);
       const statusMatch =
@@ -1609,10 +1826,6 @@ export default function ApprovalsPage() {
         result =
           new Date(left.createdAt).getTime() -
           new Date(right.createdAt).getTime();
-      else if (sortBy === "title_asc")
-        result = left.title.localeCompare(right.title);
-      else if (sortBy === "title_desc")
-        result = right.title.localeCompare(left.title);
       else if (sortBy === "requester_asc")
         result = left.requester.displayName.localeCompare(
           right.requester.displayName,
@@ -1725,13 +1938,10 @@ export default function ApprovalsPage() {
         )}
         <div className="flex items-start justify-between gap-3">
           <span className="text-sm font-semibold text-slate-700">
-            {request.title}
+            {typeName}
           </span>
           <Badge value={request.status} />
         </div>
-        <p className="mt-2 truncate text-xs font-medium text-slate-500">
-          {typeName}
-        </p>
         <div className="mt-3 flex min-w-0 items-center gap-2 text-xs text-slate-400">
           <Avatar small name={request.requester.displayName} userId={request.requester.id} photoUrl={request.requester.avatarUrl} />
           <span className="min-w-0 truncate">Requested by {request.requester.displayName}</span>
@@ -1755,7 +1965,7 @@ export default function ApprovalsPage() {
     const hasUnread = unreadApprovalIds.has(request.id);
     return (
       <button
-        className="task-list-row approval-list-row relative grid min-w-[900px] w-full grid-cols-[minmax(280px,1.8fr)_180px_190px_145px_160px] items-center gap-4 border-t border-slate-100 px-5 py-3.5 text-left transition hover:bg-slate-50"
+        className="task-list-row approval-list-row relative grid min-w-[740px] w-full grid-cols-[minmax(280px,1.8fr)_180px_145px_160px] items-center gap-4 border-t border-slate-100 px-5 py-3.5 text-left transition hover:bg-slate-50"
         key={request.id}
         onClick={() => setSelectedId(request.id)}
       >
@@ -1772,7 +1982,7 @@ export default function ApprovalsPage() {
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-slate-700">
-              {request.title}
+              {typeName}
             </p>
             <p className="mt-1 truncate text-xs text-slate-400">
               {current
@@ -1786,7 +1996,6 @@ export default function ApprovalsPage() {
           <Avatar small name={request.requester.displayName} userId={request.requester.id} photoUrl={request.requester.avatarUrl} />
           <span className="truncate">{request.requester.displayName}</span>
         </span>
-        <span className="truncate text-sm text-slate-500">{typeName}</span>
         <span>
           <Badge value={request.status} />
         </span>
@@ -2307,10 +2516,9 @@ export default function ApprovalsPage() {
                       <div className="task-group-content">
                         {group.requests.length ? (
                           <>
-                            <div className="task-list-header approval-list-header grid min-w-[900px] grid-cols-[minmax(280px,1.8fr)_180px_190px_145px_160px] items-center gap-4 px-5 py-3 text-[11px] font-bold uppercase tracking-wide">
-                              <span>Request</span>
-                              <span>Requester</span>
+                            <div className="task-list-header approval-list-header grid min-w-[740px] grid-cols-[minmax(280px,1.8fr)_180px_145px_160px] items-center gap-4 px-5 py-3 text-[11px] font-bold uppercase tracking-wide">
                               <span>Request type</span>
+                              <span>Requester</span>
                               <span>Status</span>
                               <span>Created</span>
                             </div>

@@ -457,7 +457,7 @@ describe("main workspace flows", () => {
       await screen.findByLabelText("Request type"),
       "equipment",
     );
-    await user.type(screen.getByLabelText("Title"), "New laptop");
+    expect(screen.queryByLabelText("Title")).toBeNull();
     await user.type(screen.getByLabelText("Reason *"), "Development work");
     await user.type(screen.getByLabelText("Cost"), "1400");
     await user.click(screen.getByRole("button", { name: "Submit request" }));
@@ -466,7 +466,6 @@ describe("main workspace flows", () => {
         method: "POST",
         body: JSON.stringify({
           approvalTypeId: "equipment",
-          title: "New laptop",
           data: { reason: "Development work", cost: 1400 },
           submit: true,
           attachmentIds: [],
@@ -482,10 +481,12 @@ describe("main workspace flows", () => {
         equipment: {
           label: "Equipment", type: "multi_select", required: true,
           options: ["Laptop", "Monitor", "Mouse"],
+          optionDescriptions: ["Portable computer", "", "Pointing device"],
         },
         urgency: {
           label: "Urgency", type: "select", required: false,
           options: ["Standard", "Urgent"],
+          optionDescriptions: ["Normal timing", "Immediate attention"],
         },
       },
     };
@@ -497,18 +498,24 @@ describe("main workspace flows", () => {
     const user = mount(ApprovalsPage);
     await user.click(screen.getByRole("button", { name: "New request" }));
     await user.selectOptions(await screen.findByLabelText("Request type"), "equipment-multi");
-    await user.type(screen.getByLabelText("Title"), "New equipment");
+    expect(screen.queryByLabelText("Title")).toBeNull();
 
     const submit = screen.getByRole("button", { name: "Submit request" });
     expect(submit.disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Equipment *" }));
-    await user.click(screen.getByRole("checkbox", { name: "Equipment: Laptop" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search Equipment options" }), "portable");
+    expect(screen.getByText("Portable computer")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Equipment: Laptop — Portable computer" }));
+    await user.clear(screen.getByRole("searchbox", { name: "Search Equipment options" }));
     await user.click(screen.getByRole("checkbox", { name: "Equipment: Monitor" }));
     expect(screen.getByText("2 options selected")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Remove Monitor" }));
     expect(screen.getByText("1 option selected")).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: "Equipment: Monitor" }));
-    await user.selectOptions(screen.getByLabelText("Urgency"), "Urgent");
+    await user.click(screen.getByRole("button", { name: "Urgency" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search Urgency options" }), "immediate");
+    expect(screen.getByText("Immediate attention")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Select Urgency: Urgent — Immediate attention" }));
     expect(submit.disabled).toBe(false);
     await user.click(submit);
 
@@ -517,7 +524,6 @@ describe("main workspace flows", () => {
         method: "POST",
         body: JSON.stringify({
           approvalTypeId: "equipment-multi",
-          title: "New equipment",
           data: { equipment: ["Laptop", "Monitor"], urgency: "Urgent" },
           submit: true,
           attachmentIds: [],
@@ -548,7 +554,7 @@ describe("main workspace flows", () => {
     const user = mount(ApprovalsPage);
     await user.click(screen.getByRole("button", { name: "New request" }));
     await user.selectOptions(await screen.findByLabelText("Request type"), "people-request");
-    await user.type(screen.getByLabelText("Title"), "Approve team training");
+    expect(screen.queryByLabelText("Title")).toBeNull();
     const submit = screen.getByRole("button", { name: "Submit request" });
     expect(submit.disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Team *" }));
@@ -563,7 +569,6 @@ describe("main workspace flows", () => {
       method: "POST",
       body: JSON.stringify({
         approvalTypeId: "people-request",
-        title: "Approve team training",
         data: { team: [alice, bob], owner: alice },
         submit: true,
         attachmentIds: [],

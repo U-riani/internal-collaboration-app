@@ -2246,3 +2246,34 @@
 .approval-bases-page .modal[open].approval-bases-filter-panel {
   width: min(720px, calc(100vw - 32px));
 }
+
+/* Conditional request field configuration */
+.approval-conditional-visibility {
+  display: grid; gap: 8px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--task-border); min-width: 0;
+}
+.approval-conditional-controls {
+  display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) minmax(0, 1fr);
+}
+.approval-conditional-controls label {
+  display: grid; gap: 5px; min-width: 0; font-size: 11px; color: var(--task-muted);
+}
+.approval-conditional-controls .input { width: 100%; min-width: 0; }
+@media (max-width: 650px) { .approval-conditional-controls { grid-template-columns: 1fr; } }
+
+/* Approval file field uses the existing attachment and form tokens. */
+.approval-file-field { display: grid; gap: 7px; min-width: 0; }
+.approval-file-saved { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.approval-file-saved > .attachments { min-width: 0; flex: 1; }
+.approval-file-saved > .icon-btn { flex: 0 0 auto; }
+.approval-detail-field-value .attachments { min-width: 0; max-width: 100%; }
+
+/* Reorder request-type fields using a dedicated drag handle or keyboard-friendly buttons. */
+.approval-field-order-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--task-muted); font-size: 12px; }
+.approval-field-order-buttons { display: flex; gap: 3px; margin-left: auto; }
+.approval-field-order-bar .icon-btn { width: 28px; height: 28px; flex: 0 0 auto; }
+.approval-field-order-bar .icon-btn:disabled { opacity: .35; cursor: default; }
+.approval-field-drag-handle { cursor: grab; }
+.approval-field-drag-handle:active { cursor: grabbing; }
+.approval-config-field-card.approval-field-dragging { opacity: .55; }
+.approval-config-field-card.approval-field-drop-target { outline: 2px solid var(--app-ui-focus-ring, #827af8); outline-offset: 2px; }

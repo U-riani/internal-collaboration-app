@@ -1,3 +1,5 @@
+import { alignedOptionDescriptions } from "./approval-option-descriptions.js";
+
 // Small browser-native CSV/XLSX importer. No dependency or server upload is needed.
 // Excel files are ZIP containers with XML worksheets; only text-like cell values
 // are extracted. This importer does not evaluate formulas, links, or macros.
@@ -8,10 +10,24 @@ const decoder = new TextDecoder("utf-8");
 
 function csvRows(source) {
   const text = source.replace(/^\uFEFF/, "");
-  const sample = text.split(/\r?\n/).slice(0, 3).join("\n");
-  const counts = [",", ";", "\t"].map((separator) => ({
-    separator, count: sample.split(separator).length - 1,
-  }));
+  // Ignore punctuation and line breaks inside quoted descriptions when detecting CSV delimiters.
+  const counts = [",", ";", "\t"].map((separator) => ({ separator, count: 0 }));
+  let sampleQuoted = false, records = 0;
+  for (let i = 0; i < text.length && records < 3; i++) {
+    const char = text[i];
+    if (char === '"') {
+      if (sampleQuoted && text[i + 1] === '"') i++;
+      else sampleQuoted = !sampleQuoted;
+    } else if (!sampleQuoted) {
+      if (char === "\n" || char === "\r") {
+        records++;
+        if (char === "\r" && text[i + 1] === "\n") i++;
+      } else {
+        const entry = counts.find((item) => item.separator === char);
+        if (entry) entry.count++;
+      }
+    }
+  }
   counts.sort((a, b) => b.count - a.count);
   const delimiter = counts[0].count ? counts[0].separator : ",";
   const rows = [];
@@ -39,13 +55,15 @@ function csvRows(source) {
   return rows;
 }
 
-function xmlDocument(bytes, label) {
-  const doc = new DOMParser().parseFromString(decoder.decode(bytes), "application/xml");
+export function xmlDocument(bytes, label) {
+  const source = decoder.decode(bytes);
+  if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error("XML declarations are not supported");
+  const doc = new DOMParser().parseFromString(source, "application/xml");
   if (doc.querySelector("parsererror")) throw new Error("Invalid XML in " + label);
   return doc;
 }
 
-function zipEntries(bytes) {
+export function zipEntries(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let pos = bytes.length - 22; pos >= Math.max(0, bytes.length - 65557); pos--) {
@@ -84,12 +102,33 @@ function zipEntries(bytes) {
     const start = entry.offset + 30 + nameLen + extraLen;
     if (start + entry.size > bytes.length) throw new Error("Invalid Excel file (ZIP content).");
     const compressed = bytes.slice(start, start + entry.size);
-    if (entry.method === 0) return compressed;
+    if (entry.method === 0) {
+      if (compressed.length > MAX_XML_BYTES) throw new Error("Archive entry is too large");
+      return compressed;
+    }
     if (entry.method !== 8 || typeof DecompressionStream === "undefined")
       throw new Error("This browser cannot unpack this Excel file. Try a CSV export.");
     const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    const result = new Uint8Array(await new Response(stream).arrayBuffer());
-    if (result.length > MAX_XML_BYTES) throw new Error("Excel sheet is too large.");
+    const reader = stream.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > MAX_XML_BYTES) throw new Error("Archive entry is too large.");
+        chunks.push(value);
+      }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+    const result = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
     return result;
   }
   return { entries, read };
@@ -175,13 +214,62 @@ export async function parseOptionSpreadsheet(file) {
   return rows;
 }
 
-export function prepareOptionImport(rows, { column = 0, hasHeader = true, mode = "append", current = [] } = {}) {
-  const items = rows.slice(hasHeader ? 1 : 0).map((row) => String(row[column] ?? "").trim()).filter(Boolean);
+// Recognize the documented template headers regardless of case, surrounding
+// whitespace, column order or a UTF-8 BOM. Custom/headerless files stay configurable.
+export function detectOptionColumns(rows) {
+  const headers = Array.from(rows?.[0] || [], (value) => String(value ?? "").replace(/^\uFEFF/, "").trim().toLowerCase());
+  const option = headers.findIndex((value) => ["option", "options", "option name"].includes(value));
+  const description = headers.findIndex((value) => ["description", "descriptions", "option description"].includes(value));
+  return { column: option >= 0 ? option : 0, descriptionColumn: description >= 0 && description !== (option >= 0 ? option : 0) ? description : null, recognizedHeader: option >= 0 };
+}
+export function optionImportRows(rows, { column = 0, descriptionColumn = null, hasHeader = true } = {}) {
+  const { recognizedHeader } = detectOptionColumns(rows);
+  return rows.slice(hasHeader || recognizedHeader ? 1 : 0).map((row) => ({
+    option: String(row[column] ?? "").trim(),
+    description: descriptionColumn === null ? "" : String(row[descriptionColumn] ?? "").trim(),
+  })).filter((item) => item.option);
+}
+export function prepareOptionImport(rows, config = {}) {
+  const detected = detectOptionColumns(rows);
+  const { column = detected.column, descriptionColumn = detected.descriptionColumn === detected.column || detected.descriptionColumn === config.column ? null : detected.descriptionColumn,
+    hasHeader = true, mode = "append", current = [], currentDescriptions } = config;
+  if (descriptionColumn !== null && (!Number.isInteger(descriptionColumn) || descriptionColumn < 0 || descriptionColumn === column)) {
+    throw new Error("Choose a different column for descriptions.");
+  }
+  const items = optionImportRows(rows, { column, descriptionColumn, hasHeader });
   if (!items.length) throw new Error("No values found in the selected column.");
-  if (items.some((value) => value.length > 120)) throw new Error("An option exceeds 120 characters.");
+  if (items.some((item) => item.option.length > 120)) throw new Error("An option exceeds 120 characters.");
+  if (items.some((item) => item.description.length > 500)) throw new Error("An option description exceeds 500 characters.");
   const next = mode === "replace" ? [] : [...current];
-  const seen = new Set(next);
-  for (const item of items) if (!seen.has(item)) { next.push(item); seen.add(item); }
+  const descriptions = mode === "replace" ? [] : alignedOptionDescriptions(current, currentDescriptions);
+  const indexByName = new Map(next.map((name, index) => [name, index]));
+  const existingNames = new Set(next);
+  const updated = new Set();
+  let duplicates = 0;
+  for (const item of items) {
+    if (indexByName.has(item.option)) {
+      const index = indexByName.get(item.option);
+      // Re-importing a described spreadsheet can repair previously imported
+      // name-only options, without overwriting manually entered descriptions.
+      if (existingNames.has(item.option) && !descriptions[index]?.trim() && item.description) {
+        descriptions[index] = item.description;
+        updated.add(item.option);
+      } else {
+        duplicates++;
+      }
+      continue;
+    }
+    indexByName.set(item.option, next.length);
+    next.push(item.option);
+    descriptions.push(item.description);
+  }
   if (next.length > 500) throw new Error("A field can contain at most 500 unique options.");
-  return { options: next, imported: next.length - (mode === "replace" ? 0 : current.length), duplicates: items.length - (next.length - (mode === "replace" ? 0 : current.length)) };
+  const imported = next.length - (mode === "replace" ? 0 : current.length);
+  return {
+    options: next,
+    imported,
+    duplicates,
+    ...(updated.size ? { updatedDescriptions: updated.size } : {}),
+    ...(descriptionColumn !== null || currentDescriptions !== undefined ? { optionDescriptions: descriptions } : {}),
+  };
 }
