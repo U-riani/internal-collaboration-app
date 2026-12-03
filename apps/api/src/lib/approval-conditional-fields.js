@@ -23,6 +23,18 @@ export function conditionalRuleError(schema, key) {
   return null;
 }
 
+// JSONB does not preserve object insertion order. Legacy schemas have no positions.
+// Retain their existing enumeration order until they are configured again.
+export function orderedFieldEntries(schema) {
+  return Object.entries(schema || {}).sort(([, a], [, b]) =>
+    (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER)
+  );
+}
+
+export function withFieldPositions(schema) {
+  return Object.fromEntries(orderedFieldEntries(schema).map(([key, field], position) => [key, { ...field, position }]));
+}
+
 export function visibleFieldEntries(schema, values = {}) {
   const fields = schema || {};
   const memo = new Map();
@@ -46,7 +58,7 @@ export function visibleFieldEntries(schema, values = {}) {
     memo.set(key, result);
     return result;
   }
-  return Object.entries(fields).filter(([key]) => visible(key));
+  return orderedFieldEntries(fields).filter(([key]) => visible(key));
 }
 
 export function stripHiddenFields(schema, values = {}) {

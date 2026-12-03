@@ -2267,3 +2267,13 @@
 .approval-file-saved > .attachments { min-width: 0; flex: 1; }
 .approval-file-saved > .icon-btn { flex: 0 0 auto; }
 .approval-detail-field-value .attachments { min-width: 0; max-width: 100%; }
+
+/* Reorder request-type fields using a dedicated drag handle or keyboard-friendly buttons. */
+.approval-field-order-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; color: var(--task-muted); font-size: 12px; }
+.approval-field-order-buttons { display: flex; gap: 3px; margin-left: auto; }
+.approval-field-order-bar .icon-btn { width: 28px; height: 28px; flex: 0 0 auto; }
+.approval-field-order-bar .icon-btn:disabled { opacity: .35; cursor: default; }
+.approval-field-drag-handle { cursor: grab; }
+.approval-field-drag-handle:active { cursor: grabbing; }
+.approval-config-field-card.approval-field-dragging { opacity: .55; }
+.approval-config-field-card.approval-field-drop-target { outline: 2px solid var(--app-ui-focus-ring, #827af8); outline-offset: 2px; }

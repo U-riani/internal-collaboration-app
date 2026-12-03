@@ -7,6 +7,7 @@ import { resolveApprover, requireResolvedApprover } from "../lib/approval.js";
 import { createNotification } from "../lib/notifications.js";
 import { requireOwnUploads } from "../lib/file-access.js";
 import { formSchema, validateForm, validateAssignedPeople } from "../lib/approval-form.js";
+import { orderedFieldEntries, withFieldPositions } from "../lib/approval-conditional-fields.js";
 import { fileFieldIds, MAX_REQUEST_FILES, validateLinkedFiles, updateFileLinks } from "../lib/approval-file-fields.js";
 import { advanceWorkflow, legacyWorkflow, validateWorkflow, workflowApprovers } from "../lib/approval-workflow.js";
 
@@ -42,7 +43,6 @@ const typeSchema = z.object({
 }).refine((input) => Boolean(input.workflowDefinition || input.steps?.length), "Configure at least one approval step");
 const requestSchema = z.object({
   approvalTypeId: z.uuid(),
-  title: z.string().trim().min(2).max(250),
   data: z.record(z.string(), z.unknown()),
   attachmentIds: z.array(z.uuid()).max(50).default([]),
   submit: z.boolean().default(false),
@@ -116,10 +116,13 @@ function requestIncludeFor(userId) {
     },
   };
 }
+function approvalDisplayName(item, fallbackName) {
+  return item.workflowSnapshot?.type?.name || item.approvalType?.name || fallbackName || item.title;
+}
 function presentRequest(item) {
   if (!item) return item;
   const { layouts = [], ...rest } = item;
-  return { ...rest, personalLayout: layouts[0] || null };
+  return { ...rest, title: approvalDisplayName(item), personalLayout: layouts[0] || null };
 }
 function allowed(user, item) {
   return (
@@ -142,7 +145,7 @@ function approvalAccessWhere(user) {
 function baseColumns(type, records) {
   const columns = new Map();
   const addSchema = (schema, legacy = false) => {
-    for (const [key, field] of Object.entries(schema || {})) {
+    for (const [key, field] of orderedFieldEntries(schema)) {
       if (columns.has(key)) continue;
       columns.set(key, {
         key,
@@ -337,7 +340,7 @@ export default async function approvalRoutes(app) {
         userId,
         type: needsReview ? "APPROVAL_PENDING" : "APPROVAL_UPDATED",
         title: needsReview ? "A request needs your review" : "Your request was updated",
-        body: item.title,
+        body: approvalDisplayName(item),
         relatedEntityType: "APPROVAL_REQUEST",
         relatedEntityId: item.id,
       });
@@ -492,6 +495,7 @@ export default async function approvalRoutes(app) {
       const created = await tx.approvalType.create({
         data: {
           ...fields,
+          formSchema: withFieldPositions(input.formSchema),
           workflowDefinition,
           status: "ACTIVE",
           createdById: request.authUser.id,
@@ -537,7 +541,7 @@ export default async function approvalRoutes(app) {
           code: input.code,
           name: input.name,
           description: input.description ?? null,
-          formSchema: input.formSchema,
+          formSchema: withFieldPositions(input.formSchema),
           workflowDefinition,
           status: input.status ?? existing.status,
           version: { increment: 1 },
@@ -656,14 +660,11 @@ export default async function approvalRoutes(app) {
 
     const filters = [{ approvalTypeId: type.id }, accessWhere];
     if (input.status) filters.push({ status: input.status });
-    if (input.search)
+    if (input.search && !type.name.toLowerCase().includes(input.search.toLowerCase()))
       filters.push({
         OR: [
           {
-            title: {
-              contains: input.search,
-              mode: "insensitive",
-            },
+            workflowSnapshot: { path: ["type", "name"], string_contains: input.search, mode: "insensitive" },
           },
           {
             requester: {
@@ -737,7 +738,7 @@ export default async function approvalRoutes(app) {
           status: type.status,
         },
         columns: baseColumns(type, records),
-        records,
+        records: records.map((record) => ({ ...record, title: approvalDisplayName(record, type.name) })),
         pagination: {
           page: input.page,
           pageSize: input.pageSize,
@@ -783,7 +784,7 @@ export default async function approvalRoutes(app) {
           approvalTypeVersion: type.version,
           requesterId: request.authUser.id,
           departmentId: request.authUser.departmentId,
-          title: input.title,
+          title: type.name,
           data: input.data,
           workflowSnapshot: {
             type: {
@@ -791,7 +792,7 @@ export default async function approvalRoutes(app) {
               code: type.code,
               version: type.version,
             },
-            formSchema: type.formSchema,
+            formSchema: withFieldPositions(type.formSchema),
             workflowDefinition: type.workflowDefinition ?? legacyWorkflow(type.steps),
             definitions: workflowApprovers(type.workflowDefinition ?? legacyWorkflow(type.steps))
               .map((step, index) => ({
@@ -905,7 +906,6 @@ export default async function approvalRoutes(app) {
   app.patch("/approval-requests/:id", async (request) => {
     const input = parse(
       z.object({
-        title: z.string().trim().min(2).max(250),
         data: z.record(z.string(), z.unknown()),
         revision: z.number().int().nonnegative(),
       }),
@@ -935,7 +935,7 @@ export default async function approvalRoutes(app) {
       await claim(
         tx,
         item,
-        { title: input.title, data: input.data },
+        { data: input.data },
         input.revision,
       );
       await updateFileLinks(tx, request.authUser, item, item.workflowSnapshot?.formSchema ?? item.approvalType.formSchema, input.data);
@@ -1081,7 +1081,7 @@ export default async function approvalRoutes(app) {
     );
     const item = await app.prisma.approvalRequest.findUnique({
       where: { id: request.params.id },
-      include: { steps: true },
+      include: { steps: true, approvalType: { select: { name: true } } },
     });
     if (!item || !allowed(request.authUser, item))
       throw new HttpError(
@@ -1124,7 +1124,7 @@ export default async function approvalRoutes(app) {
         userId,
         type: "APPROVAL_UPDATED",
         title: "New comment on approval",
-        body: `${authorName} commented on: ${item.title}`,
+        body: `${authorName} commented on: ${approvalDisplayName(item)}`,
         relatedEntityType: "APPROVAL_REQUEST",
         relatedEntityId: item.id,
       });

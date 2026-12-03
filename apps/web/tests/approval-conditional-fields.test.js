@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { visibleFieldEntries, stripHiddenFields, conditionalRuleError } from "../src/lib/approval-conditional-fields.js";
+import { visibleFieldEntries, stripHiddenFields, conditionalRuleError, orderedFieldEntries } from "../src/lib/approval-conditional-fields.js";
+
+import { moveField } from "../src/lib/approval-field-order.js";
 
 const schema = {
   category: { type: "select", options: ["IT", "Other"] },
@@ -55,5 +57,26 @@ describe("checkbox conditional fields", () => {
   it("rejects string checkbox rules and boolean select rules", () => {
     expect(conditionalRuleError({...rules, evidence:{...rules.evidence,visibleWhen:{fieldKey:"flag",operator:"equals",value:"true"}}}, "evidence")).toMatch(/Checked or Unchecked/);
     expect(conditionalRuleError({...schema, note:{...schema.note,visibleWhen:{fieldKey:"category",operator:"equals",value:false}}}, "note")).toMatch(/existing option/);
+  });
+});
+
+describe("request field ordering", () => {
+  it("moves intact field objects without modifying keys, conditions or options", () => {
+    const first = { editorId: "1", key: "category", options: ["IT", "Other"] };
+    const second = { editorId: "2", key: "note", visibleWhen: { fieldKey: "category", operator: "equals", value: "Other" } };
+    const added = { editorId: "3", key: "evidence", type: "file" };
+    const original = [first, second, added];
+    const moved = moveField(original, "3", 1);
+    expect(moved).toEqual([first, added, second]);
+    expect(moved[2]).toBe(second);
+    expect(original).toEqual([first, second, added]);
+    expect(moveField(moved, "1", -1)).toBe(moved);
+    expect(moveField(moved, "missing", 0)).toBe(moved);
+  });
+  it("renders sorted JSON fields and filters them without changing order", () => {
+    const positioned = { note: { ...schema.note, position: 2 }, devices: { ...schema.devices, position: 1 }, category: { ...schema.category, position: 0 } };
+    expect(orderedFieldEntries(positioned).map(([key]) => key)).toEqual(["category", "devices", "note"]);
+    expect(visibleFieldEntries(positioned, { category: "Other" }).map(([key]) => key)).toEqual(["category", "note"]);
+    expect(orderedFieldEntries({ z: { type: "text" }, a: { type: "text" } }).map(([key]) => key)).toEqual(["z","a"]);
   });
 });

@@ -21,6 +21,7 @@ export const formSchema = z
         ]),
         label: z.string().trim().min(1).max(120),
         required: z.boolean().default(false),
+        position: z.number().int().min(0).max(39).optional(),
         validationRegex: z.string().min(1).max(256).optional(),
         validationMessage: z.string().trim().min(1).max(250).optional(),
         options: z.array(z.string().min(1).max(120)).min(1).max(500).optional(),
@@ -42,6 +43,10 @@ export const formSchema = z
     "Use at most 40 fields and provide options for select fields",
   )
   .superRefine((fields, ctx) => {
+    const positions = Object.values(fields).map((field) => field.position).filter((value) => value !== undefined);
+    if (positions.length && (positions.length !== Object.keys(fields).length || new Set(positions).size !== positions.length)) {
+      ctx.addIssue({ code: "custom", message: "Provide a unique position for every field, or omit positions for legacy forms." });
+    }
     for (const [key, field] of Object.entries(fields)) {
       const ruleError = conditionalRuleError(fields, key);
       if (ruleError) ctx.addIssue({ code: "custom", path: [key, "visibleWhen"], message: ruleError });

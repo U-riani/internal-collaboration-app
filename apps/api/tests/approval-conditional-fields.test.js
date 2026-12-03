@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formSchema, validateForm, validateAssignedPeople } from "../src/lib/approval-form.js";
-import { visibleFieldEntries, stripHiddenFields } from "../src/lib/approval-conditional-fields.js";
+import { visibleFieldEntries, stripHiddenFields, orderedFieldEntries, withFieldPositions } from "../src/lib/approval-conditional-fields.js";
 
 const schema = formSchema.parse({
   category: { type: "select", label: "Category", options: ["IT", "Other"], required: true },
@@ -81,4 +81,17 @@ test("hidden checkbox triggers cannot activate unchecked descendants", () => {
     flag: { ...checkboxSchema.flag, visibleWhen: { fieldKey: "category", operator: "equals", value: "IT" } } };
   assert.deepEqual(visibleFieldEntries(nested, { category: "Other" }).map(([key]) => key), ["category"]);
   assert.deepEqual(stripHiddenFields(nested, { category: "Other", flag: false, reason: "old" }), { category: "Other" });
+});
+
+test("explicit field positions survive unordered JSON and conditional visibility", () => {
+  const input = { child: { type: "text", label: "Child", position: 1, visibleWhen: { fieldKey: "flag", operator: "equals", value: true } },
+    flag: { type: "checkbox", label: "Flag", position: 0 },
+    other: { type: "file", label: "Other", position: 2 } };
+  const parsed = formSchema.parse(input);
+  assert.deepEqual(orderedFieldEntries(parsed).map(([key]) => key), ["flag", "child", "other"]);
+  assert.deepEqual(visibleFieldEntries(parsed, { flag: true }).map(([key]) => key), ["flag", "child", "other"]);
+  assert.deepEqual(visibleFieldEntries(parsed, {}).map(([key]) => key), ["flag", "other"]);
+  assert.deepEqual(withFieldPositions({ b: { type: "text" }, a: { type: "date" } }), { b: { type: "text", position: 0 }, a: { type: "date", position: 1 } });
+  assert.equal(formSchema.safeParse({ ...input, other: { ...input.other, position: 1 } }).success, false);
+  assert.equal(formSchema.safeParse({ ...input, other: { ...input.other, position: undefined } }).success, false);
 });

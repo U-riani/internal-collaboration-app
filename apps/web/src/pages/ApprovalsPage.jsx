@@ -7,6 +7,7 @@ import {
   FileCheck2,
   Settings2,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Columns3,
   FolderPlus,
@@ -23,7 +24,8 @@ import {
   Ban,
 } from "lucide-react";
 import { api, uploadFiles } from "../lib/api.js";
-import { conditionalRuleError, visibleFieldEntries, stripHiddenFields } from "../lib/approval-conditional-fields.js";
+import { conditionalRuleError, visibleFieldEntries, stripHiddenFields, orderedFieldEntries } from "../lib/approval-conditional-fields.js";
+import { moveField } from "../lib/approval-field-order.js";
 import ApprovalWorkflowEditor, { fromLegacySteps } from "../components/ApprovalWorkflowEditor.jsx";
 import ApprovalMultiSelect from "../components/ApprovalMultiSelect.jsx";
 import ApprovalPersonSelect from "../components/ApprovalPersonSelect.jsx";
@@ -74,8 +76,6 @@ const APPROVAL_SORT_OPTIONS = [
   ["manual", "Default / manual"],
   ["created_desc", "Created · newest"],
   ["created_asc", "Created · oldest"],
-  ["title_asc", "Title · A to Z"],
-  ["title_desc", "Title · Z to A"],
   ["requester_asc", "Requester · A to Z"],
   ["requester_desc", "Requester · Z to A"],
   ["type_asc", "Request type · A to Z"],
@@ -344,24 +344,32 @@ function Configure({ existing, onClose }) {
   const [name, setName] = useState(existing?.name || "");
   const [code, setCode] = useState(existing?.code || "");
   const [description, setDescription] = useState(existing?.description || "");
-  const [importFieldIndex, setImportFieldIndex] = useState(null);
-  const [expandedOptionFieldIndex, setExpandedOptionFieldIndex] = useState(null);
+  const [importFieldId, setImportFieldId] = useState(null);
+  const [expandedOptionFieldId, setExpandedOptionFieldId] = useState(null);
+  const nextEditorId = useRef(0);
+  const draggedField = useRef(null);
+  const [draggingFieldId, setDraggingFieldId] = useState(null);
+  const [dropFieldId, setDropFieldId] = useState(null);
   const [fields, setFields] = useState(() =>
     existing
-      ? Object.entries(existing.formSchema || {}).map(([key, field]) => ({
+      ? orderedFieldEntries(existing.formSchema).map(([key, field]) => ({
           key,
           ...field,
+          editorId: `existing-${key}`,
           validationEnabled: Boolean(field.validationRegex),
         }))
       : [
           {
             key: "field1",
+            editorId: "initial-field",
             label: "Reason",
             type: "textarea",
             required: true,
           },
         ],
   );
+  const move = (editorId, offset) => setFields((current) => moveField(current, editorId, current.findIndex((field) => field.editorId === editorId) + offset));
+  const finishFieldDrag = () => { draggedField.current = null; setDraggingFieldId(null); setDropFieldId(null); };
   const fieldSchema = Object.fromEntries(fields.map((field) => [field.key, field]));
   const duplicateFieldKeys = new Set(fields.map((field) => field.key)).size !== fields.length;
   const invalidConditions = fields.some((field) => conditionalRuleError(fieldSchema, field.key));
@@ -381,12 +389,13 @@ function Configure({ existing, onClose }) {
           code,
           description: description || undefined,
           formSchema: Object.fromEntries(
-            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }) => [
+            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }, position) => [
               key,
               {
                 label,
                 type,
                 required,
+                position,
                 ...(visibleWhen ? { visibleWhen } : {}),
                 ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons", "file"].includes(type) ? {
                   validationRegex,
@@ -483,11 +492,44 @@ function Configure({ existing, onClose }) {
           <section className="approval-config-section" aria-label="Request form">
             <div className="approval-config-section-heading">
               <h3>Request form</h3>
-              <span className="approval-config-section-hint">Define intake inputs</span>
+              <span className="approval-config-section-hint">Define and reorder intake inputs</span>
             </div>
             <div className="approval-config-items">
               {fields.map((field, index) => (
-                <div className="approval-config-field-card" key={index}>
+                <div className={`approval-config-field-card ${draggingFieldId === field.editorId ? "approval-field-dragging" : ""} ${dropFieldId === field.editorId && draggingFieldId !== field.editorId ? "approval-field-drop-target" : ""}`}
+                  key={field.editorId}
+                  onDragOver={(event) => {
+                    if (!draggedField.current) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropFieldId(field.editorId);
+                  }}
+                  onDrop={(event) => {
+                    const source = draggedField.current;
+                    if (!source) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setFields((current) => moveField(current, source, current.findIndex((item) => item.editorId === field.editorId)));
+                    finishFieldDrag();
+                  }}>
+                  <div className="approval-field-order-bar">
+                    <button type="button" className="icon-btn approval-field-drag-handle" draggable
+                      aria-label={`Drag field ${index + 1} to reorder`} title="Drag to reorder field"
+                      onDragStart={(event) => {
+                        draggedField.current = field.editorId;
+                        setDraggingFieldId(field.editorId);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", field.editorId);
+                      }}
+                      onDragEnd={finishFieldDrag}><GripVertical size={16} /></button>
+                    <span>Field {index + 1}</span>
+                    <div className="approval-field-order-buttons">
+                      <button type="button" className="icon-btn" disabled={index === 0}
+                        aria-label={`Move field ${index + 1} up`} title="Move up" onClick={() => move(field.editorId, -1)}><ChevronUp size={16} /></button>
+                      <button type="button" className="icon-btn" disabled={index === fields.length - 1}
+                        aria-label={`Move field ${index + 1} down`} title="Move down" onClick={() => move(field.editorId, 1)}><ChevronDown size={16} /></button>
+                    </div>
+                  </div>
                   <div className="approval-config-field-stack">
                     <input
                       className="input"
@@ -631,7 +673,7 @@ function Configure({ existing, onClose }) {
                         <div className="approval-config-option-buttons">
                         <button type="button" className="btn-secondary approval-config-secondary"
                           aria-label={`Import options for field ${index + 1}`}
-                          onClick={() => setImportFieldIndex(importFieldIndex === index ? null : index)}>
+                          onClick={() => setImportFieldId(importFieldId === field.editorId ? null : field.editorId)}>
                           Import from Excel
                         </button>
                         <button
@@ -653,18 +695,18 @@ function Configure({ existing, onClose }) {
                         </button>
                         </div>
                       </div>
-                      {importFieldIndex === index && (
+                      {importFieldId === field.editorId && (
                         <ApprovalOptionsImport
                           fieldLabel={field.label || field.key}
                           currentOptions={field.options || []}
-                          onClose={() => setImportFieldIndex(null)}
-                          onImport={(options) => setFields((previous) => previous.map((current, i) =>
-                            i === index ? { ...current, options } : current
+                          onClose={() => setImportFieldId(null)}
+                          onImport={(options) => setFields((previous) => previous.map((current) =>
+                            current.editorId === field.editorId ? { ...current, options } : current
                           ))}
                         />
                       )}
                       <div className="approval-config-option-list">
-                        {(expandedOptionFieldIndex === index ? (field.options || ["Option 1"]) : (field.options || ["Option 1"]).slice(0, 30)).map((option, optionIndex) => (
+                        {(expandedOptionFieldId === field.editorId ? (field.options || ["Option 1"]) : (field.options || ["Option 1"]).slice(0, 30)).map((option, optionIndex) => (
                           <div className="approval-config-option-row" key={optionIndex}>
                             <input
                               className="input"
@@ -713,8 +755,8 @@ function Configure({ existing, onClose }) {
                       </div>
                       {(field.options || []).length > 30 && (
                         <button type="button" className="btn-secondary approval-config-secondary"
-                          onClick={() => setExpandedOptionFieldIndex(expandedOptionFieldIndex === index ? null : index)}>
-                          {expandedOptionFieldIndex === index ? "Show first 30 options" : `Show all ${field.options.length} options`}
+                          onClick={() => setExpandedOptionFieldId(expandedOptionFieldId === field.editorId ? null : field.editorId)}>
+                          {expandedOptionFieldId === field.editorId ? "Show first 30 options" : `Show all ${field.options.length} options`}
                         </button>
                       )}
                     </div>
@@ -730,6 +772,7 @@ function Configure({ existing, onClose }) {
                   ...fields,
                   {
                     key: nextFieldKey(fields),
+                    editorId: `new-${++nextEditorId.current}`,
                     label: "",
                     type: "text",
                     required: false,
@@ -1025,7 +1068,6 @@ function ApprovalGroupForm({ existing, onClose }) {
 function RequestForm({ existing, onClose }) {
   const qc = useQueryClient();
   const [typeId, setTypeId] = useState(existing?.approvalTypeId || "");
-  const [title, setTitle] = useState(existing?.title || "");
   const [values, setValues] = useState(existing?.data || {});
   const { files, addFiles, removeFile, selectionError } = useSelectedFiles(10);
   const attachmentUploads = useRef(new Map());
@@ -1060,23 +1102,22 @@ function RequestForm({ existing, onClose }) {
     ([key, field]) => field.type === "multi_select" && field.required &&
       (!Array.isArray(values[key]) || values[key].length === 0),
   );
-  const liveValues = useRef({ typeId, title, values, schema });
+  const liveValues = useRef({ typeId, values, schema });
   const cleanValues = stripHiddenFields(schema, values);
   const checkboxTriggers = new Set(Object.values(schema || {}).map((field) => field.visibleWhen?.fieldKey).filter(Boolean));
   for (const [key, field] of activeFields) {
     if (field.type === "checkbox" && checkboxTriggers.has(key) && cleanValues[key] == null) cleanValues[key] = false;
   }
-  liveValues.current = { typeId, title, values: cleanValues, schema };
+  liveValues.current = { typeId, values: cleanValues, schema };
   const save = useMutation({
     mutationFn: async (submit) => {
       // Mutations may retain an older render callback while inputs are changing.
-      const { typeId, title, values, schema } = liveValues.current;
+      const { typeId, values, schema } = liveValues.current;
       const data = await uploadFieldValues(schema, values, attachmentUploads.current);
       if (existing) {
         await api(`/approval-requests/${existing.id}`, {
           method: "PATCH",
           body: JSON.stringify({
-            title,
             data,
             revision: existing.revision,
           }),
@@ -1093,7 +1134,6 @@ function RequestForm({ existing, onClose }) {
           method: "POST",
           body: JSON.stringify({
             approvalTypeId: typeId,
-            title,
             data,
             submit,
             attachmentIds: await uploadFiles(files, attachmentUploads.current),
@@ -1124,7 +1164,7 @@ function RequestForm({ existing, onClose }) {
         className="approval-request-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!tooManyFiles && !hasMissingRequiredFiles && !hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
+          if (typeId && schema && !tooManyFiles && !hasMissingRequiredFiles && !hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
         }}
       >
         <div className="approval-request-fields">
@@ -1147,14 +1187,6 @@ function RequestForm({ existing, onClose }) {
               ))}
             </select>
           </Field>
-          <Field
-            label="Title"
-            className="input approval-request-title"
-            required
-            minLength={2}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
           <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []}
             attachments={existing?.attachments || []} disabled={save.isPending} />
           {needsPeople && peopleQuery.isError && <p role="alert" className="approval-field-validation-error">Could not load the employee directory. Please retry.</p>}
@@ -1183,12 +1215,12 @@ function RequestForm({ existing, onClose }) {
           <button
             className="btn-secondary"
             type="button"
-            disabled={save.isPending || tooManyFiles || !typeId || title.trim().length < 2}
+            disabled={save.isPending || tooManyFiles || !typeId || !schema}
             onClick={() => save.mutate(false)}
           >
             Save draft
           </button>
-          <button className="btn-primary" disabled={save.isPending || tooManyFiles || hasMissingRequiredFiles || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
+          <button className="btn-primary" disabled={save.isPending || !typeId || !schema || tooManyFiles || hasMissingRequiredFiles || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
             Submit request
           </button>
         </div>
@@ -1243,7 +1275,7 @@ export function RequestDetail({ item, onClose }) {
     item.workflowSnapshot?.formSchema || item.approvalType.formSchema;
   const detailFields = item.workflowSnapshot?.formSchema
     ? visibleFieldEntries(schema, item.data)
-    : Object.entries(schema || {});
+    : orderedFieldEntries(schema);
   const allFieldFileIds = new Set([...fileFieldIds(schema, item.data), ...fileFieldIds(schema, item.workflowSnapshot?.roundData), ...(item.rounds || []).flatMap((round) => [...fileFieldIds(schema, round.data)])]);
   const genericAttachments = (item.attachments || []).filter((link) => !allFieldFileIds.has(link.fileId ?? link.file?.id));
   const hasPeopleFields = detailFields.some(([, field]) => field.type === "assigned_persons");
@@ -1296,7 +1328,7 @@ export function RequestDetail({ item, onClose }) {
       item.steps.some((step) => step.approverId === user.id));
 
   return (
-    <Modal title={item.title} onClose={onClose} wide>
+    <Modal title={item.workflowSnapshot?.type?.name || item.approvalType.name} onClose={onClose} wide>
       <div className="task-detail approval-detail">
         <div className="task-detail-intro approval-detail-intro">
           <div className="approval-detail-request-meta">
@@ -1309,7 +1341,6 @@ export function RequestDetail({ item, onClose }) {
                 <span className="approval-detail-requester">{item.requester.displayName}</span>
               </span>
               <span className="approval-detail-meta-separator" aria-hidden="true">·</span>
-              <span>{item.workflowSnapshot?.type?.name || item.approvalType.name}</span>
               <span className="approval-detail-version">
                 v{item.workflowSnapshot?.type?.version || item.approvalTypeVersion}
               </span>
@@ -1547,7 +1578,7 @@ export function RequestDetail({ item, onClose }) {
               {item.rounds.map((round, index) => (
                 <div key={index} className="approval-detail-round">
                   <strong>Round {index + 1}</strong>
-                  {Object.entries(schema || {}).filter(([, field]) => field.type === "file").map(([key, field]) => {
+                  {orderedFieldEntries(schema).filter(([, field]) => field.type === "file").map(([key, field]) => {
                     const links = fileLinks(round.data?.[key], item.attachments);
                     return links.length ? <div key={key}><p>{field.label}</p><Attachments items={links} /></div> : null;
                   })}
@@ -1723,7 +1754,7 @@ export default function ApprovalsPage() {
         (involvement === "involved" && involved);
       const textMatch =
         !normalized ||
-        `${request.title} ${typeName} ${request.requester.displayName}`
+        `${typeName} ${request.requester.displayName}`
           .toLowerCase()
           .includes(normalized);
       const statusMatch =
@@ -1781,10 +1812,6 @@ export default function ApprovalsPage() {
         result =
           new Date(left.createdAt).getTime() -
           new Date(right.createdAt).getTime();
-      else if (sortBy === "title_asc")
-        result = left.title.localeCompare(right.title);
-      else if (sortBy === "title_desc")
-        result = right.title.localeCompare(left.title);
       else if (sortBy === "requester_asc")
         result = left.requester.displayName.localeCompare(
           right.requester.displayName,
@@ -1897,13 +1924,10 @@ export default function ApprovalsPage() {
         )}
         <div className="flex items-start justify-between gap-3">
           <span className="text-sm font-semibold text-slate-700">
-            {request.title}
+            {typeName}
           </span>
           <Badge value={request.status} />
         </div>
-        <p className="mt-2 truncate text-xs font-medium text-slate-500">
-          {typeName}
-        </p>
         <div className="mt-3 flex min-w-0 items-center gap-2 text-xs text-slate-400">
           <Avatar small name={request.requester.displayName} userId={request.requester.id} photoUrl={request.requester.avatarUrl} />
           <span className="min-w-0 truncate">Requested by {request.requester.displayName}</span>
@@ -1927,7 +1951,7 @@ export default function ApprovalsPage() {
     const hasUnread = unreadApprovalIds.has(request.id);
     return (
       <button
-        className="task-list-row approval-list-row relative grid min-w-[900px] w-full grid-cols-[minmax(280px,1.8fr)_180px_190px_145px_160px] items-center gap-4 border-t border-slate-100 px-5 py-3.5 text-left transition hover:bg-slate-50"
+        className="task-list-row approval-list-row relative grid min-w-[740px] w-full grid-cols-[minmax(280px,1.8fr)_180px_145px_160px] items-center gap-4 border-t border-slate-100 px-5 py-3.5 text-left transition hover:bg-slate-50"
         key={request.id}
         onClick={() => setSelectedId(request.id)}
       >
@@ -1944,7 +1968,7 @@ export default function ApprovalsPage() {
           </span>
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-slate-700">
-              {request.title}
+              {typeName}
             </p>
             <p className="mt-1 truncate text-xs text-slate-400">
               {current
@@ -1958,7 +1982,6 @@ export default function ApprovalsPage() {
           <Avatar small name={request.requester.displayName} userId={request.requester.id} photoUrl={request.requester.avatarUrl} />
           <span className="truncate">{request.requester.displayName}</span>
         </span>
-        <span className="truncate text-sm text-slate-500">{typeName}</span>
         <span>
           <Badge value={request.status} />
         </span>
@@ -2479,10 +2502,9 @@ export default function ApprovalsPage() {
                       <div className="task-group-content">
                         {group.requests.length ? (
                           <>
-                            <div className="task-list-header approval-list-header grid min-w-[900px] grid-cols-[minmax(280px,1.8fr)_180px_190px_145px_160px] items-center gap-4 px-5 py-3 text-[11px] font-bold uppercase tracking-wide">
-                              <span>Request</span>
-                              <span>Requester</span>
+                            <div className="task-list-header approval-list-header grid min-w-[740px] grid-cols-[minmax(280px,1.8fr)_180px_145px_160px] items-center gap-4 px-5 py-3 text-[11px] font-bold uppercase tracking-wide">
                               <span>Request type</span>
+                              <span>Requester</span>
                               <span>Status</span>
                               <span>Created</span>
                             </div>

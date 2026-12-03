@@ -55,8 +55,6 @@ const BASE_SORT_OPTIONS = [
   ["created_asc", "Created · oldest"],
   ["submitted_desc", "Submitted · newest"],
   ["submitted_asc", "Submitted · oldest"],
-  ["title_asc", "Title · A to Z"],
-  ["title_desc", "Title · Z to A"],
   ["requester_asc", "Requester · A to Z"],
   ["requester_desc", "Requester · Z to A"],
   ["department_asc", "Department · A to Z"],
@@ -66,6 +64,9 @@ const BASE_SORT_OPTIONS = [
   ["status", "Status"],
 ];
 
+function baseRequestName(record) {
+  return record.workflowSnapshot?.type?.name || record.title;
+}
 function formatBaseValue(value, column, peopleById = new Map(), record) {
   if (column?.type === "file") {
     const names = new Map((record?.attachments || []).map((link) => [link.fileId, link.file?.originalName]));
@@ -233,7 +234,7 @@ export default function ApprovalBasesPage() {
       const searchMatch =
         !normalized ||
         [
-          record.title,
+          baseRequestName(record),
           record.requester?.displayName,
           record.requester?.email,
           record.department?.name,
@@ -318,11 +319,7 @@ export default function ApprovalBasesPage() {
           ? new Date(right.submittedAt).getTime()
           : Number.MAX_SAFE_INTEGER;
         result = leftValue - rightValue;
-      } else if (sortBy === "title_asc")
-        result = left.title.localeCompare(right.title);
-      else if (sortBy === "title_desc")
-        result = right.title.localeCompare(left.title);
-      else if (sortBy === "requester_asc")
+      } else if (sortBy === "requester_asc")
         result = requesterName(left).localeCompare(requesterName(right));
       else if (sortBy === "requester_desc")
         result = requesterName(right).localeCompare(requesterName(left));
@@ -718,7 +715,7 @@ export default function ApprovalBasesPage() {
                         <thead className="sticky top-0 z-20 bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
                           <tr>
                             <th className="approval-base-request-cell md:sticky left-0 z-30 min-w-[260px] max-w-[260px] border-b border-r border-slate-200 bg-slate-50 px-4 py-3 font-semibold">
-                              Request
+                              Request type
                             </th>
                             <th className="approval-base-requester-cell sticky left-[260px] z-30 min-w-[180px] border-b border-r border-slate-200 bg-slate-50 px-4 py-3 font-semibold">
                               Requester
@@ -767,11 +764,11 @@ export default function ApprovalBasesPage() {
                                 }
                               }}
                               tabIndex={0}
-                              aria-label={`View ${record.title}`}
+                              aria-label={`View ${baseRequestName(record)} by ${record.requester.displayName}`}
                             >
                               <td className="approval-base-request-cell md:sticky left-0 z-10 min-w-[260px] max-w-[260px] border-b border-r border-slate-100 bg-white px-4 py-3 transition group-hover:bg-slate-50">
                                 <p className="truncate font-semibold text-slate-700">
-                                  {record.title}
+                                  {baseRequestName(record)}
                                 </p>
                                 <p className="mt-0.5 text-[11px] text-slate-400">
                                   v{record.approvalTypeVersion}

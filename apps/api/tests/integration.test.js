@@ -653,7 +653,6 @@ test("approval fields, sequential permissions, concurrency, corrections and froz
   const { employee, manager, admin } = h.users;
   const type = ok(await h.call(employee, "GET", "/approval-types"))[0];
   const payload = {
-    title: "New laptop",
     approvalTypeId: type.id,
     submit: true,
     data: {
@@ -714,7 +713,6 @@ test("approval fields, sequential permissions, concurrency, corrections and froz
   );
   ok(
     await h.call(employee, "PATCH", `/approval-requests/${request.id}`, {
-      title: request.title,
       data: { ...payload.data, equipmentType: "ThinkPad" },
       revision: request.revision,
     }),
@@ -780,10 +778,12 @@ test("approval bases group accessible records by request type", async () => {
     await h.call(
       employee,
       "GET",
-      `/approval-bases/${type.id}/records?search=Base%20laptop&status=DRAFT&page=1&pageSize=10`,
+      `/approval-bases/${type.id}/records?search=${encodeURIComponent(type.name)}&status=DRAFT&page=1&pageSize=10`,
     ),
   );
   assert.equal(records.type.id, type.id);
+  assert.equal(request.title, type.name);
+  assert.ok(records.records.every((item) => item.title === (item.workflowSnapshot?.type?.name || type.name)));
   assert.ok(records.records.some((item) => item.id === request.id));
   assert.ok(records.columns.some((column) => column.key === "equipmentType"));
   assert.equal(records.pagination.pageSize, 10);
@@ -869,7 +869,10 @@ test("approval type management versions edits and preserves existing request sna
       code: "TRAVEL_TEST",
       name: "Travel request",
       description: "Original configuration",
-      formSchema: {},
+      formSchema: {
+        second: { label: "Second", type: "text", position: 1 },
+        first: { label: "First", type: "text", position: 0 },
+      },
       steps: [
         {
           stepNumber: 1,
@@ -884,7 +887,6 @@ test("approval type management versions edits and preserves existing request sna
   const request = ok(
     await h.call(employee, "POST", "/approval-requests", {
       approvalTypeId: created.id,
-      title: "Conference travel",
       data: {},
       submit: false,
     }),
@@ -892,6 +894,9 @@ test("approval type management versions edits and preserves existing request sna
   );
   assert.equal(request.workflowSnapshot.type.name, "Travel request");
   assert.equal(request.workflowSnapshot.type.version, 1);
+  assert.equal(request.title, "Travel request");
+  assert.equal(request.workflowSnapshot.formSchema.first.position, 0);
+  assert.equal(request.workflowSnapshot.formSchema.second.position, 1);
 
   const managed = ok(await h.call(admin, "GET", "/approval-types/manage"));
   const managedCreated = managed.find((item) => item.id === created.id);
@@ -947,6 +952,9 @@ test("approval type management versions edits and preserves existing request sna
   );
   assert.equal(historical.workflowSnapshot.type.name, "Travel request");
   assert.equal(historical.workflowSnapshot.type.version, 1);
+  assert.equal(historical.title, "Travel request");
+  assert.equal(historical.workflowSnapshot.formSchema.first.position, 0);
+  assert.equal(historical.workflowSnapshot.formSchema.second.position, 1);
 
   const inactive = ok(
     await h.call(admin, "PATCH", `/approval-types/${created.id}/status`, {
