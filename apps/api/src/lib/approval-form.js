@@ -25,6 +25,7 @@ export const formSchema = z
         validationRegex: z.string().min(1).max(256).optional(),
         validationMessage: z.string().trim().min(1).max(250).optional(),
         options: z.array(z.string().min(1).max(120)).min(1).max(500).optional(),
+        optionDescriptions: z.array(z.string().trim().max(500)).max(500).optional(),
         selectionMode: z.enum(["single", "multiple"]).optional(),
         visibleWhen: z.object({
           fieldKey: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,59}$/),
@@ -52,6 +53,9 @@ export const formSchema = z
       if (ruleError) ctx.addIssue({ code: "custom", path: [key, "visibleWhen"], message: ruleError });
       if (["select", "multi_select"].includes(field.type) && field.options && new Set(field.options).size !== field.options.length) {
         ctx.addIssue({ code: "custom", path: [key, "options"], message: "Multi Select options must be unique" });
+      }
+      if (field.optionDescriptions !== undefined && (!["select", "multi_select"].includes(field.type) || field.optionDescriptions.length !== field.options?.length)) {
+        ctx.addIssue({ code: "custom", path: [key, "optionDescriptions"], message: "Option descriptions must match the configured Select or Multi Select options." });
       }
       if (field.type === "assigned_persons" && field.options) {
         ctx.addIssue({ code: "custom", path: [key, "options"], message: "Person fields use the employee directory, not custom options" });

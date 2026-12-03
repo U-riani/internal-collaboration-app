@@ -1,3 +1,5 @@
+import { alignedOptionDescriptions } from "./approval-option-descriptions.js";
+
 // Small browser-native CSV/XLSX importer. No dependency or server upload is needed.
 // Excel files are ZIP containers with XML worksheets; only text-like cell values
 // are extracted. This importer does not evaluate formulas, links, or macros.
@@ -175,13 +177,32 @@ export async function parseOptionSpreadsheet(file) {
   return rows;
 }
 
-export function prepareOptionImport(rows, { column = 0, hasHeader = true, mode = "append", current = [] } = {}) {
-  const items = rows.slice(hasHeader ? 1 : 0).map((row) => String(row[column] ?? "").trim()).filter(Boolean);
+export function prepareOptionImport(rows, { column = 0, descriptionColumn = null, hasHeader = true, mode = "append", current = [], currentDescriptions } = {}) {
+  if (descriptionColumn !== null && (!Number.isInteger(descriptionColumn) || descriptionColumn < 0 || descriptionColumn === column)) {
+    throw new Error("Choose a different column for descriptions.");
+  }
+  const items = rows.slice(hasHeader ? 1 : 0).map((row) => ({
+    option: String(row[column] ?? "").trim(),
+    description: descriptionColumn === null ? "" : String(row[descriptionColumn] ?? "").trim(),
+  })).filter((item) => item.option);
   if (!items.length) throw new Error("No values found in the selected column.");
-  if (items.some((value) => value.length > 120)) throw new Error("An option exceeds 120 characters.");
+  if (items.some((item) => item.option.length > 120)) throw new Error("An option exceeds 120 characters.");
+  if (items.some((item) => item.description.length > 500)) throw new Error("An option description exceeds 500 characters.");
   const next = mode === "replace" ? [] : [...current];
+  const descriptions = mode === "replace" ? [] : alignedOptionDescriptions(current, currentDescriptions);
   const seen = new Set(next);
-  for (const item of items) if (!seen.has(item)) { next.push(item); seen.add(item); }
+  for (const item of items) {
+    if (seen.has(item.option)) continue;
+    next.push(item.option);
+    descriptions.push(item.description);
+    seen.add(item.option);
+  }
   if (next.length > 500) throw new Error("A field can contain at most 500 unique options.");
-  return { options: next, imported: next.length - (mode === "replace" ? 0 : current.length), duplicates: items.length - (next.length - (mode === "replace" ? 0 : current.length)) };
+  const imported = next.length - (mode === "replace" ? 0 : current.length);
+  return {
+    options: next,
+    imported,
+    duplicates: items.length - imported,
+    ...(descriptionColumn !== null || currentDescriptions !== undefined ? { optionDescriptions: descriptions } : {}),
+  };
 }

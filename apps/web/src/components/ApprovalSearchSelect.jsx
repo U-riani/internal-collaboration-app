@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
+import { optionDescriptionMap, matchesOptionSearch } from "../lib/approval-option-descriptions.js";
 
 /** Searchable single selection for imported option lists with more than 25 rows. */
-export default function ApprovalSearchSelect({ label, options = [], value = "", onChange, required = false }) {
+export default function ApprovalSearchSelect({ label, options = [], optionDescriptions = [], value = "", onChange, required = false }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const root = useRef(null);
   const buttonRef = useRef(null);
   const labelId = useId();
   const listId = useId();
-  const visible = options.filter((option) => option.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const descriptions = optionDescriptionMap(options, optionDescriptions);
+  const visible = options.filter((option) => matchesOptionSearch(option, descriptions.get(option), search));
   useEffect(() => {
     if (!open) return;
     function outside(event) { if (!root.current?.contains(event.target)) setOpen(false); }
@@ -39,9 +41,9 @@ export default function ApprovalSearchSelect({ label, options = [], value = "", 
           <div className="approval-search-select-list">
             {visible.length ? visible.map((option) => (
               <button type="button" className={"approval-search-select-option" + (value === option ? " is-selected" : "")}
-                key={option} aria-label={"Select " + label + ": " + option}
+                key={option} aria-label={"Select " + label + ": " + option + (descriptions.get(option) ? " — " + descriptions.get(option) : "")}
                 onClick={() => { onChange(option); setOpen(false); }}>
-                <span>{option}</span>{value === option && <Check size={15} />}
+                <span className="approval-option-copy"><span>{option}</span>{descriptions.get(option) && <small className="approval-option-description">{descriptions.get(option)}</small>}</span>{value === option && <Check size={15} />}
               </button>
             )) : <p className="approval-person-empty">No matching options</p>}
           </div>

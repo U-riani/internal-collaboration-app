@@ -79,3 +79,26 @@ describe("Approval options import", () => {
       .toThrow(/500 unique options/);
   });
 });
+
+describe("Optional option descriptions", () => {
+  it("imports two aligned columns, skips blank names and preserves blank descriptions", () => {
+    const rows = [["Name","Info"],["Laptop"," Office computer "],["Monitor",""],["","ignore"],["Laptop","duplicate"]];
+    expect(prepareOptionImport(rows,{descriptionColumn:1,mode:"replace"})).toEqual({
+      options:["Laptop","Monitor"], optionDescriptions:["Office computer",""], imported:2, duplicates:1,
+    });
+  });
+  it("append preserves existing descriptions and skips duplicate names; replace uses imported descriptions", () => {
+    const rows = [["Name","Info"],["A","replacement"],["B","new"]];
+    expect(prepareOptionImport(rows,{descriptionColumn:1,current:["A"],currentDescriptions:["original"]})).toEqual({
+      options:["A","B"],optionDescriptions:["original","new"],imported:1,duplicates:1,
+    });
+    expect(prepareOptionImport(rows,{descriptionColumn:1,mode:"replace",current:["A"],currentDescriptions:["original"]}).optionDescriptions).toEqual(["replacement","new"]);
+  });
+  it("supports name-only import into a described list", () => {
+    expect(prepareOptionImport([["Option"],["B"]],{current:["A"],currentDescriptions:["old"]}).optionDescriptions).toEqual(["old",""]);
+  });
+  it("rejects the same column and oversized descriptions", () => {
+    expect(()=>prepareOptionImport([["Name"],["A"]],{descriptionColumn:0})).toThrow(/different column/);
+    expect(()=>prepareOptionImport([["Name","Info"],["A","x".repeat(501)]],{descriptionColumn:1})).toThrow(/500 characters/);
+  });
+});

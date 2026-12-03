@@ -26,6 +26,7 @@ import {
 import { api, uploadFiles } from "../lib/api.js";
 import { conditionalRuleError, visibleFieldEntries, stripHiddenFields, orderedFieldEntries } from "../lib/approval-conditional-fields.js";
 import { moveField } from "../lib/approval-field-order.js";
+import { alignedOptionDescriptions, hasOptionDescriptions } from "../lib/approval-option-descriptions.js";
 import ApprovalWorkflowEditor, { fromLegacySteps } from "../components/ApprovalWorkflowEditor.jsx";
 import ApprovalMultiSelect from "../components/ApprovalMultiSelect.jsx";
 import ApprovalPersonSelect from "../components/ApprovalPersonSelect.jsx";
@@ -210,13 +211,14 @@ function FormFields({ schema, values, setValues, people = [], draft = false, att
               required={field.required && !draft}
               onChange={(value) => updateField(key, value)}
             />
-          ) : field.type === "select" && (field.options?.length || 0) > 25 ? (
-            <ApprovalSearchSelect label={field.label} options={field.options} value={values[key] || ""}
+          ) : field.type === "select" && ((field.options?.length || 0) > 25 || hasOptionDescriptions(field)) ? (
+            <ApprovalSearchSelect label={field.label} options={field.options} optionDescriptions={field.optionDescriptions} value={values[key] || ""}
               required={field.required && !draft} onChange={(value) => updateField(key, value)} />
           ) : field.type === "multi_select" ? (
             <ApprovalMultiSelect
               label={field.label}
               options={field.options || []}
+              optionDescriptions={field.optionDescriptions}
               values={values[key]}
               required={field.required && !draft}
               onChange={(selected) => updateField(key, selected)}
@@ -389,7 +391,7 @@ function Configure({ existing, onClose }) {
           code,
           description: description || undefined,
           formSchema: Object.fromEntries(
-            fields.map(({ key, label, type, required, options, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }, position) => [
+            fields.map(({ key, label, type, required, options, optionDescriptions, selectionMode, validationEnabled, validationRegex, validationMessage, visibleWhen }, position) => [
               key,
               {
                 label,
@@ -401,7 +403,10 @@ function Configure({ existing, onClose }) {
                   validationRegex,
                   ...(validationMessage ? { validationMessage } : {}),
                 } : {}),
-                ...(["select", "multi_select"].includes(type) ? { options } : {}),
+                ...(["select", "multi_select"].includes(type) ? {
+                  options,
+                  ...(hasOptionDescriptions({ optionDescriptions }) ? { optionDescriptions: alignedOptionDescriptions(options, optionDescriptions).map((description) => description.trim()) } : {}),
+                } : {}),
                 ...(type === "assigned_persons" ? { selectionMode: selectionMode || "single" } : {}),
               },
             ]),
@@ -587,7 +592,7 @@ function Configure({ existing, onClose }) {
                                           ? current.options
                                           : ["Option 1"],
                                       }
-                                    : { options: undefined }),
+                                    : { options: undefined, optionDescriptions: undefined }),
                                 }
                               : current,
                           ),
@@ -684,7 +689,7 @@ function Configure({ existing, onClose }) {
                             setFields(
                               fields.map((current, i) =>
                                 index === i
-                                  ? { ...current, options: [...(current.options || []), ""] }
+                                  ? { ...current, options: [...(current.options || []), ""], optionDescriptions: [...alignedOptionDescriptions(current.options, current.optionDescriptions), ""] }
                                   : current,
                               ),
                             )
@@ -699,15 +704,17 @@ function Configure({ existing, onClose }) {
                         <ApprovalOptionsImport
                           fieldLabel={field.label || field.key}
                           currentOptions={field.options || []}
+                          currentDescriptions={field.optionDescriptions || []}
                           onClose={() => setImportFieldId(null)}
-                          onImport={(options) => setFields((previous) => previous.map((current) =>
-                            current.editorId === field.editorId ? { ...current, options } : current
+                          onImport={(options, optionDescriptions) => setFields((previous) => previous.map((current) =>
+                            current.editorId === field.editorId ? { ...current, options, optionDescriptions } : current
                           ))}
                         />
                       )}
                       <div className="approval-config-option-list">
                         {(expandedOptionFieldId === field.editorId ? (field.options || ["Option 1"]) : (field.options || ["Option 1"]).slice(0, 30)).map((option, optionIndex) => (
                           <div className="approval-config-option-row" key={optionIndex}>
+                            <div className="approval-config-option-copy">
                             <input
                               className="input"
                               aria-label={`Field ${index + 1} option ${optionIndex + 1}`}
@@ -729,6 +736,13 @@ function Configure({ existing, onClose }) {
                                 )
                               }
                             />
+                            <input className="input approval-config-option-description" maxLength={500}
+                              aria-label={`Field ${index + 1} option ${optionIndex + 1} description`}
+                              placeholder="Description (optional)" value={field.optionDescriptions?.[optionIndex] || ""}
+                              onChange={(event) => setFields((previous) => previous.map((current) =>
+                                current.editorId === field.editorId ? { ...current, optionDescriptions: alignedOptionDescriptions(current.options, current.optionDescriptions).map((description, i) => i === optionIndex ? event.target.value : description) } : current
+                              ))} />
+                            </div>
                             {(field.options || []).length > 1 && (
                               <button
                                 type="button"
@@ -741,6 +755,7 @@ function Configure({ existing, onClose }) {
                                         ? {
                                             ...current,
                                             options: (current.options || []).filter((_, j) => j !== optionIndex),
+                                            optionDescriptions: alignedOptionDescriptions(current.options, current.optionDescriptions).filter((_, j) => j !== optionIndex),
                                           }
                                         : current,
                                     ),
@@ -1095,7 +1110,7 @@ function RequestForm({ existing, onClose }) {
       : typeof values[key] !== "string" || !values[key])
   );
   const hasMissingRequiredLongSelect = activeFields.some(([key, field]) =>
-    field.type === "select" && field.required && (field.options?.length || 0) > 25 && !values[key]
+    field.type === "select" && field.required && ((field.options?.length || 0) > 25 || hasOptionDescriptions(field)) && !values[key]
   );
   const hasInvalidRegex = activeFields.some(([key, field]) => Boolean(regexError(field, values[key])));
   const hasMissingRequiredMultiSelect = activeFields.some(
