@@ -2260,3 +2260,10 @@
 }
 .approval-conditional-controls .input { width: 100%; min-width: 0; }
 @media (max-width: 650px) { .approval-conditional-controls { grid-template-columns: 1fr; } }
+
+/* Approval file field uses the existing attachment and form tokens. */
+.approval-file-field { display: grid; gap: 7px; min-width: 0; }
+.approval-file-saved { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.approval-file-saved > .attachments { min-width: 0; flex: 1; }
+.approval-file-saved > .icon-btn { flex: 0 0 auto; }
+.approval-detail-field-value .attachments { min-width: 0; max-width: 100%; }

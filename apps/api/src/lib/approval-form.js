@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HttpError } from "./http-error.js";
 import { conditionalRuleError, visibleFieldEntries } from "./approval-conditional-fields.js";
+import { MAX_FILES_PER_FIELD } from "./approval-file-fields.js";
 
 export const formSchema = z
   .record(
@@ -16,6 +17,7 @@ export const formSchema = z
           "multi_select",
           "assigned_persons",
           "checkbox",
+          "file",
         ]),
         label: z.string().trim().min(1).max(120),
         required: z.boolean().default(false),
@@ -50,8 +52,8 @@ export const formSchema = z
         ctx.addIssue({ code: "custom", path: [key, "options"], message: "Person fields use the employee directory, not custom options" });
       }
       if (!field.validationRegex) continue;
-      if (["checkbox", "assigned_persons"].includes(field.type)) {
-        ctx.addIssue({ code: "custom", path: [key, "validationRegex"], message: "Regex validation does not apply to checkboxes" });
+      if (["checkbox", "assigned_persons", "file"].includes(field.type)) {
+        ctx.addIssue({ code: "custom", path: [key, "validationRegex"], message: "Regex validation does not apply to this field type" });
         continue;
       }
       // Avoid patterns with nested repetition and backreferences in request handling.
@@ -81,7 +83,7 @@ export function validateForm(schema, data, { draft = false } = {}) {
       value === undefined ||
       value === null ||
       (typeof value === "string" && !value.trim()) ||
-      (["multi_select", "assigned_persons"].includes(field.type) && Array.isArray(value) && value.length === 0);
+      (["multi_select", "assigned_persons", "file"].includes(field.type) && Array.isArray(value) && value.length === 0);
     if (empty) {
       if (field.required && !draft) errors.push(`${field.label} is required`);
       continue;
@@ -111,6 +113,12 @@ export function validateForm(schema, data, { draft = false } = {}) {
             value.every((id) => typeof id === "string" && idPattern.test(id)) &&
             new Set(value).size === value.length
           : typeof value === "string" && idPattern.test(value);
+        break;
+      }
+      case "file": {
+        const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        valid = Array.isArray(value) && value.length > 0 && value.length <= MAX_FILES_PER_FIELD &&
+          value.every((id) => typeof id === "string" && idPattern.test(id)) && new Set(value).size === value.length;
         break;
       }
       case "multi_select":

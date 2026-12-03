@@ -66,7 +66,11 @@ const BASE_SORT_OPTIONS = [
   ["status", "Status"],
 ];
 
-function formatBaseValue(value, column, peopleById = new Map()) {
+function formatBaseValue(value, column, peopleById = new Map(), record) {
+  if (column?.type === "file") {
+    const names = new Map((record?.attachments || []).map((link) => [link.fileId, link.file?.originalName]));
+    return (Array.isArray(value) ? value.map((id) => names.get(id) || "Unavailable file").join(", ") : "") || "—";
+  }
   if (value === undefined || value === null || value === "") return "—";
   if (column?.type === "checkbox") return value ? "Yes" : "No";
   if (column?.type === "assigned_persons") {
@@ -78,7 +82,8 @@ function formatBaseValue(value, column, peopleById = new Map()) {
   return String(value);
 }
 
-function searchableBaseValue(value, column, peopleById) {
+function searchableBaseValue(value, column, peopleById, record) {
+  if (column?.type === "file") return formatBaseValue(value, column, peopleById, record);
   if (value === undefined || value === null) return "";
   if (column?.type === "assigned_persons") return formatBaseValue(value, column, peopleById);
   if (Array.isArray(value)) return value.join(" ");
@@ -234,7 +239,7 @@ export default function ApprovalBasesPage() {
           record.department?.name,
           approver?.displayName,
           ...Object.entries(record.data || {}).map(([key, value]) =>
-            searchableBaseValue(value, columnsByKey.get(key), peopleById)),
+            searchableBaseValue(value, record.workflowSnapshot?.formSchema?.[key] || columnsByKey.get(key), peopleById, record)),
         ]
           .filter(Boolean)
           .join(" ")
@@ -789,8 +794,9 @@ export default function ApprovalBasesPage() {
                                   <span className="block truncate">
                                     {formatBaseValue(
                                       record.data?.[column.key],
-                                      column,
+                                      record.workflowSnapshot?.formSchema?.[column.key] || column,
                                       peopleById,
+                                      record,
                                     )}
                                   </span>
                                 </td>

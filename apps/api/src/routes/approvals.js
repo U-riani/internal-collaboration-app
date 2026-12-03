@@ -7,6 +7,7 @@ import { resolveApprover, requireResolvedApprover } from "../lib/approval.js";
 import { createNotification } from "../lib/notifications.js";
 import { requireOwnUploads } from "../lib/file-access.js";
 import { formSchema, validateForm, validateAssignedPeople } from "../lib/approval-form.js";
+import { fileFieldIds, MAX_REQUEST_FILES, validateLinkedFiles, updateFileLinks } from "../lib/approval-file-fields.js";
 import { advanceWorkflow, legacyWorkflow, validateWorkflow, workflowApprovers } from "../lib/approval-workflow.js";
 
 const typeSchema = z.object({
@@ -250,6 +251,8 @@ async function submit(tx, id, actor, revision) {
   const snapshot = item.workflowSnapshot;
   validateForm(snapshot?.formSchema ?? item.approvalType.formSchema, item.data);
   await validateAssignedPeople(tx, snapshot?.formSchema ?? item.approvalType.formSchema, item.data);
+  const fieldFiles = fileFieldIds(snapshot?.formSchema ?? item.approvalType.formSchema, item.data);
+  if (fieldFiles.length) await validateLinkedFiles(tx, actor, fieldFiles, item.attachments.map((link) => link.fileId));
   const definitions = snapshot?.definitions ??
     (await tx.approvalTypeStep.findMany({
       where: { approvalTypeId: item.approvalTypeId },
@@ -692,6 +695,7 @@ export default async function approvalRoutes(app) {
           title: true,
           data: true,
           workflowSnapshot: true,
+          attachments: { select: { fileId: true, file: { select: { id: true, originalName: true, sizeBytes: true } } } },
           approvalTypeVersion: true,
           status: true,
           requester: {
@@ -767,7 +771,11 @@ export default async function approvalRoutes(app) {
       );
     validateForm(type.formSchema, input.data, { draft: !input.submit });
     await validateAssignedPeople(app.prisma, type.formSchema, input.data);
-    await requireOwnUploads(app, request.authUser, input.attachmentIds);
+    const fieldFiles = fileFieldIds(type.formSchema, input.data);
+    if (fieldFiles.some((id) => input.attachmentIds.includes(id))) throw new HttpError(400, "APPROVAL_FILE_CONFLICT", "A general attachment cannot also be a file field value");
+    const attachmentIds = [...input.attachmentIds, ...fieldFiles];
+    if (attachmentIds.length > MAX_REQUEST_FILES) throw new HttpError(400, "APPROVAL_FILE_LIMIT", "Use at most 50 files per request");
+    await requireOwnUploads(app, request.authUser, attachmentIds);
     const item = await app.prisma.$transaction(async (tx) => {
       const item = await tx.approvalRequest.create({
         data: {
@@ -794,7 +802,7 @@ export default async function approvalRoutes(app) {
               })),
           },
           attachments: {
-            create: input.attachmentIds.map((fileId) => ({ fileId })),
+            create: attachmentIds.map((fileId) => ({ fileId })),
           },
         },
         include: requestIncludeFor(request.authUser.id),
@@ -930,6 +938,7 @@ export default async function approvalRoutes(app) {
         { title: input.title, data: input.data },
         input.revision,
       );
+      await updateFileLinks(tx, request.authUser, item, item.workflowSnapshot?.formSchema ?? item.approvalType.formSchema, input.data);
     });
     return { success: true, data: null };
   });

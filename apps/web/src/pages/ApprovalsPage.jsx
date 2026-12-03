@@ -127,7 +127,70 @@ function regexError(field, value) {
   catch { return "Invalid validation pattern. Contact your administrator."; }
 }
 
-function FormFields({ schema, values, setValues, people = [], draft = false }) {
+const MAX_FIELD_FILES = 10;
+const MAX_REQUEST_FILES = 50;
+function fileFieldIds(schema, data) {
+  return new Set(Object.entries(schema || {}).flatMap(([key, field]) =>
+    field.type === "file" && Array.isArray(data?.[key]) ? data[key] : []
+  ));
+}
+function fileLinks(ids, attachments) {
+  const byId = new Map((attachments || []).map((link) => [link.fileId ?? link.file?.id, link]));
+  return Array.from(ids || []).map((id) => byId.get(id)).filter(Boolean);
+}
+function ApprovalFileField({ field, fieldKey, value, attachments, onChange, disabled, draft }) {
+  const [error, setError] = useState("");
+  const selected = Array.isArray(value) ? value : [];
+  const saved = selected.filter((entry) => typeof entry === "string");
+  const local = selected.filter((entry) => typeof entry !== "string");
+  const links = fileLinks(saved, attachments);
+  function add(event) {
+    const incoming = Array.from(event.target.files || []);
+    event.target.value = "";
+    const next = [...selected];
+    for (const file of incoming) {
+      if (!next.some((entry) => typeof entry !== "string" && entry.name === file.name && entry.size === file.size && entry.lastModified === file.lastModified)) next.push(file);
+    }
+    if (next.length > MAX_FIELD_FILES) {
+      setError("You can attach up to 10 files per field.");
+      return;
+    }
+    setError("");
+    onChange(next);
+  }
+  return (
+    <div className="field approval-file-field">
+      <label htmlFor={`approval-file-${fieldKey}`}>{field.label}{field.required && !draft ? " *" : ""}</label>
+      <input id={`approval-file-${fieldKey}`} type="file" multiple className="input approval-request-file"
+        disabled={disabled || selected.length >= MAX_FIELD_FILES} onChange={add} />
+      <span className="approval-field-regex-help">Images, documents and other attachments · {selected.length}/{MAX_FIELD_FILES} files</span>
+      {saved.map((id) => {
+        const link = links.find((entry) => (entry.fileId ?? entry.file?.id) === id);
+        return <div key={id} className="approval-file-saved">
+          {link ? <Attachments items={[link]} /> : <span>Previously uploaded file</span>}
+          <button type="button" className="icon-btn" aria-label={`Remove ${link?.file?.originalName || "file"}`} disabled={disabled}
+            onClick={() => { setError(""); onChange(selected.filter((entry) => entry !== id)); }}><X size={14}/></button>
+        </div>;
+      })}
+      <SelectedFiles files={local} disabled={disabled}
+        onRemove={(index) => { setError(""); onChange(selected.filter((entry) => entry !== local[index])); }} />
+      {error && <p role="alert" className="approval-field-validation-error">{error}</p>}
+    </div>
+  );
+}
+async function uploadFieldValues(schema, values, cache) {
+  const result = { ...values };
+  const entries = visibleFieldEntries(schema, values).filter(([, field]) => field.type === "file");
+  const pending = entries.flatMap(([key]) => (Array.isArray(values[key]) ? values[key] : []).filter((entry) => typeof entry !== "string"));
+  await uploadFiles(pending, cache);
+  for (const [key] of entries) {
+    if (!Array.isArray(values[key])) continue;
+    result[key] = values[key].map((entry) => typeof entry === "string" ? entry : cache.get(entry));
+  }
+  return result;
+}
+
+function FormFields({ schema, values, setValues, people = [], draft = false, attachments = [], disabled = false }) {
   const updateField = (key, value) => {
     setValues((previous) => stripHiddenFields(schema, { ...previous, [key]: value }));
   };
@@ -135,7 +198,10 @@ function FormFields({ schema, values, setValues, people = [], draft = false }) {
     <>
       {visibleFieldEntries(schema, values).map(([key, field]) => (
         <Fragment key={key}>
-          {field.type === "assigned_persons" ? (
+          {field.type === "file" ? (
+            <ApprovalFileField field={field} fieldKey={key} value={values[key]} attachments={attachments}
+              onChange={(value) => updateField(key, value)} disabled={disabled} draft={draft} />
+          ) : field.type === "assigned_persons" ? (
             <ApprovalPersonSelect
               label={field.label}
               value={values[key]}
@@ -319,7 +385,7 @@ function Configure({ existing, onClose }) {
                 type,
                 required,
                 ...(visibleWhen ? { visibleWhen } : {}),
-                ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons"].includes(type) ? {
+                ...(validationEnabled && validationRegex && !["checkbox", "assigned_persons", "file"].includes(type) ? {
                   validationRegex,
                   ...(validationMessage ? { validationMessage } : {}),
                 } : {}),
@@ -468,7 +534,7 @@ function Configure({ existing, onClose }) {
                               ? {
                                   ...current,
                                   type: event.target.value,
-                                  ...(["checkbox", "assigned_persons"].includes(event.target.value) ? { validationEnabled: false } : {}),
+                                  ...(["checkbox", "assigned_persons", "file"].includes(event.target.value) ? { validationEnabled: false } : {}),
                                   ...(event.target.value === "assigned_persons" ? { selectionMode: current.selectionMode || "single" } : {}),
                                   ...(["select", "multi_select"].includes(event.target.value)
                                     ? {
@@ -483,9 +549,9 @@ function Configure({ existing, onClose }) {
                         )
                       }
                     >
-                      {["text", "textarea", "number", "date", "select", "multi_select", "assigned_persons", "checkbox"].map((type) => (
+                      {["text", "textarea", "number", "date", "select", "multi_select", "assigned_persons", "checkbox", "file"].map((type) => (
                         <option key={type} value={type}>
-                          {type === "multi_select" ? "Multi Select" : type === "assigned_persons" ? "Assigned Person(s)" : type}
+                          {type === "multi_select" ? "Multi Select" : type === "assigned_persons" ? "Assigned Person(s)" : type === "file" ? "File" : type}
                         </option>
                       ))}
                     </select>
@@ -533,7 +599,7 @@ function Configure({ existing, onClose }) {
                       <span className="approval-config-help">Choose employees from the existing People directory. This field does not assign approval reviewers.</span>
                     </label>
                   )}
-                  {!["checkbox", "assigned_persons"].includes(field.type) && (
+                  {!["checkbox", "assigned_persons", "file"].includes(field.type) && (
                     <div className="approval-field-regex">
                       <label className="task-filter-choice approval-config-required">
                         <input type="checkbox" checked={Boolean(field.validationEnabled)}
@@ -973,6 +1039,10 @@ function RequestForm({ existing, onClose }) {
     queryFn: () => api("/users?status=ACTIVE").then((response) => response.data),
     enabled: needsPeople,
   });
+  const hasMissingRequiredFiles = activeFields.some(([key, field]) => field.type === "file" && field.required && (!Array.isArray(values[key]) || !values[key].length));
+  const initialFieldIds = new Set([...fileFieldIds(schema, existing?.data), ...fileFieldIds(schema, existing?.workflowSnapshot?.roundData), ...(existing?.rounds || []).flatMap((round) => [...fileFieldIds(schema, round.data)])]);
+  const generalFileCount = existing ? (existing.attachments || []).filter((link) => !initialFieldIds.has(link.fileId ?? link.file?.id)).length : files.length;
+  const tooManyFiles = generalFileCount + fileFieldIds(schema, stripHiddenFields(schema, values)).size > MAX_REQUEST_FILES;
   const hasMissingRequiredPeople = activeFields.some(([key, field]) =>
     field.type === "assigned_persons" && field.required &&
     (field.selectionMode === "multiple"
@@ -987,18 +1057,19 @@ function RequestForm({ existing, onClose }) {
     ([key, field]) => field.type === "multi_select" && field.required &&
       (!Array.isArray(values[key]) || values[key].length === 0),
   );
-  const liveValues = useRef({ typeId, title, values });
-  liveValues.current = { typeId, title, values: stripHiddenFields(schema, values) };
+  const liveValues = useRef({ typeId, title, values, schema });
+  liveValues.current = { typeId, title, values: stripHiddenFields(schema, values), schema };
   const save = useMutation({
     mutationFn: async (submit) => {
       // Mutations may retain an older render callback while inputs are changing.
-      const { typeId, title, values } = liveValues.current;
+      const { typeId, title, values, schema } = liveValues.current;
+      const data = await uploadFieldValues(schema, values, attachmentUploads.current);
       if (existing) {
         await api(`/approval-requests/${existing.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             title,
-            data: values,
+            data,
             revision: existing.revision,
           }),
         });
@@ -1015,7 +1086,7 @@ function RequestForm({ existing, onClose }) {
           body: JSON.stringify({
             approvalTypeId: typeId,
             title,
-            data: values,
+            data,
             submit,
             attachmentIds: await uploadFiles(files, attachmentUploads.current),
           }),
@@ -1045,7 +1116,7 @@ function RequestForm({ existing, onClose }) {
         className="approval-request-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
+          if (!tooManyFiles && !hasMissingRequiredFiles && !hasInvalidRegex && !hasMissingRequiredMultiSelect && !hasMissingRequiredPeople && !hasMissingRequiredLongSelect && (!needsPeople || !peopleQuery.isError)) save.mutate(true);
         }}
       >
         <div className="approval-request-fields">
@@ -1076,7 +1147,8 @@ function RequestForm({ existing, onClose }) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []} />
+          <FormFields schema={schema} values={values} setValues={setValues} people={peopleQuery.data || []}
+            attachments={existing?.attachments || []} disabled={save.isPending} />
           {needsPeople && peopleQuery.isError && <p role="alert" className="approval-field-validation-error">Could not load the employee directory. Please retry.</p>}
           {!existing && (
             <>
@@ -1096,18 +1168,19 @@ function RequestForm({ existing, onClose }) {
               />
             </>
           )}
+          {tooManyFiles && <p role="alert" className="approval-field-validation-error">Use at most 50 files per request.</p>}
           <ErrorBox error={selectionError || save.error} />
         </div>
         <div className="form-actions approval-request-actions">
           <button
             className="btn-secondary"
             type="button"
-            disabled={save.isPending || !typeId || title.trim().length < 2}
+            disabled={save.isPending || tooManyFiles || !typeId || title.trim().length < 2}
             onClick={() => save.mutate(false)}
           >
             Save draft
           </button>
-          <button className="btn-primary" disabled={save.isPending || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
+          <button className="btn-primary" disabled={save.isPending || tooManyFiles || hasMissingRequiredFiles || hasInvalidRegex || hasMissingRequiredMultiSelect || hasMissingRequiredPeople || hasMissingRequiredLongSelect || (needsPeople && (peopleQuery.isError || peopleQuery.isPending))}>
             Submit request
           </button>
         </div>
@@ -1163,6 +1236,8 @@ export function RequestDetail({ item, onClose }) {
   const detailFields = item.workflowSnapshot?.formSchema
     ? visibleFieldEntries(schema, item.data)
     : Object.entries(schema || {});
+  const allFieldFileIds = new Set([...fileFieldIds(schema, item.data), ...fileFieldIds(schema, item.workflowSnapshot?.roundData), ...(item.rounds || []).flatMap((round) => [...fileFieldIds(schema, round.data)])]);
+  const genericAttachments = (item.attachments || []).filter((link) => !allFieldFileIds.has(link.fileId ?? link.file?.id));
   const hasPeopleFields = detailFields.some(([, field]) => field.type === "assigned_persons");
   const peopleQuery = useQuery({
     queryKey: ["approval-all-people"],
@@ -1271,7 +1346,9 @@ export function RequestDetail({ item, onClose }) {
                 <div className="approval-detail-field" key={key}>
                   <p className="approval-detail-field-label">{field.label}</p>
                   <div className="approval-detail-field-value">
-                    {field.type === "assigned_persons" ? (
+                    {field.type === "file" ? (
+                      fileLinks(item.data[key], item.attachments).length ? <Attachments items={fileLinks(item.data[key], item.attachments)} /> : "—"
+                    ) : field.type === "assigned_persons" ? (
                       <div className="approval-detail-person-values">
                         {(Array.isArray(item.data[key]) ? item.data[key] : item.data[key] ? [item.data[key]] : []).map((id) => {
                           const person = peopleById.get(id);
@@ -1303,7 +1380,13 @@ export function RequestDetail({ item, onClose }) {
         )}
 
         <div className="approval-detail-attachments">
-          <Attachments items={item.attachments} />
+          <Attachments items={genericAttachments} />
+          {item.status === "CHANGES_REQUESTED" && fileFieldIds(schema, item.workflowSnapshot?.roundData).size > 0 && (
+            <details className="approval-detail-history">
+              <summary>Files from last submitted version</summary>
+              <Attachments items={fileLinks(fileFieldIds(schema, item.workflowSnapshot.roundData), item.attachments)} />
+            </details>
+          )}
         </div>
 
         <section className="approval-detail-progress" aria-label="Approval progress">
@@ -1456,6 +1539,10 @@ export function RequestDetail({ item, onClose }) {
               {item.rounds.map((round, index) => (
                 <div key={index} className="approval-detail-round">
                   <strong>Round {index + 1}</strong>
+                  {Object.entries(schema || {}).filter(([, field]) => field.type === "file").map(([key, field]) => {
+                    const links = fileLinks(round.data?.[key], item.attachments);
+                    return links.length ? <div key={key}><p>{field.label}</p><Attachments items={links} /></div> : null;
+                  })}
                   {round.steps.map((step) => (
                     <p key={step.id}>
                       {step.stepName}: {step.status.toLowerCase()}{" "}
