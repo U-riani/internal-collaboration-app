@@ -49,3 +49,36 @@ test("old request schemas remain valid", () => {
   const legacy = formSchema.parse({ note: { type: "text", label: "Note", required: true } });
   assert.doesNotThrow(() => validateForm(legacy, { note: "Original" }));
 });
+
+const checkboxSchema = formSchema.parse({
+  flag: { type: "checkbox", label: "Include evidence", required: true },
+  evidence: { type: "file", label: "Evidence", required: true, visibleWhen: { fieldKey: "flag", operator: "equals", value: true } },
+  reason: { type: "text", label: "Reason", required: true, visibleWhen: { fieldKey: "flag", operator: "equals", value: false } },
+});
+test("checkbox rules use boolean states, including untouched unchecked values", () => {
+  assert.doesNotThrow(() => validateForm(checkboxSchema, { reason: "No evidence" }));
+  assert.doesNotThrow(() => validateForm(checkboxSchema, { flag: false, reason: "No evidence" }));
+  assert.throws(() => validateForm(checkboxSchema, {}), /Reason is required/);
+  assert.throws(() => validateForm(checkboxSchema, { flag: true }), /Evidence is required/);
+  assert.doesNotThrow(() => validateForm(checkboxSchema, { flag: true, evidence: ["11111111-1111-4111-8111-111111111111"] }));
+  assert.throws(() => validateForm(checkboxSchema, { flag: "false", reason: "No evidence" }), /invalid value/);
+  assert.throws(() => validateForm(checkboxSchema, { flag: false, reason: "No evidence", evidence: ["11111111-1111-4111-8111-111111111111"] }), /hidden/);
+});
+test("checkbox condition definitions reject strings, wrong operators and cycles", () => {
+  for (const rule of [
+    { fieldKey: "flag", operator: "equals", value: "true" },
+    { fieldKey: "flag", operator: "contains", value: true },
+  ]) assert.equal(formSchema.safeParse({ ...checkboxSchema, evidence: { ...checkboxSchema.evidence, visibleWhen: rule } }).success, false);
+  assert.equal(formSchema.safeParse({
+    ...checkboxSchema,
+    a: { type: "checkbox", label: "A", visibleWhen: { fieldKey: "b", operator: "equals", value: false } },
+    b: { type: "checkbox", label: "B", visibleWhen: { fieldKey: "a", operator: "equals", value: true } },
+  }).success, false);
+  assert.equal(formSchema.safeParse({ ...schema, model: { ...schema.model, visibleWhen: { fieldKey: "equipment", operator: "contains", value: true } } }).success, false);
+});
+test("hidden checkbox triggers cannot activate unchecked descendants", () => {
+  const nested = { ...checkboxSchema, category: schema.category,
+    flag: { ...checkboxSchema.flag, visibleWhen: { fieldKey: "category", operator: "equals", value: "IT" } } };
+  assert.deepEqual(visibleFieldEntries(nested, { category: "Other" }).map(([key]) => key), ["category"]);
+  assert.deepEqual(stripHiddenFields(nested, { category: "Other", flag: false, reason: "old" }), { category: "Other" });
+});

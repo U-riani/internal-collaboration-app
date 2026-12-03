@@ -278,10 +278,11 @@ function FormFields({ schema, values, setValues, people = [], draft = false, att
 function ConditionalVisibilityEditor({ fields, index, onChange }) {
   const field = fields[index];
   const rule = field.visibleWhen;
-  const candidates = fields.filter((candidate, i) => i !== index && candidate.key && ["select", "multi_select"].includes(candidate.type));
+  const candidates = fields.filter((candidate, i) => i !== index && candidate.key && ["select", "multi_select", "checkbox"].includes(candidate.type));
   const source = candidates.find((candidate) => candidate.key === rule?.fieldKey);
   const operator = source?.type === "multi_select" ? "contains" : "equals";
-  const validOption = source?.options?.includes(rule?.value);
+  const checkboxSource = source?.type === "checkbox";
+  const validOption = checkboxSource ? typeof rule?.value === "boolean" : source?.options?.includes(rule?.value);
   const schema = Object.fromEntries(fields.map((item) => [item.key, item]));
   const error = rule ? conditionalRuleError(schema, field.key) : null;
   return (
@@ -291,7 +292,7 @@ function ConditionalVisibilityEditor({ fields, index, onChange }) {
           onChange={(event) => onChange(event.target.checked ? { fieldKey: "", operator: "equals", value: "" } : undefined)} />
         <span>Conditional visibility</span>
       </label>
-      {!rule && !candidates.length && <span className="approval-field-regex-help">Add a Select or Multi Select field to configure a condition.</span>}
+      {!rule && !candidates.length && <span className="approval-field-regex-help">Add a Select, Multi Select or Checkbox field to configure a condition.</span>}
       {rule && (
         <>
           <div className="approval-conditional-controls">
@@ -314,11 +315,13 @@ function ConditionalVisibilityEditor({ fields, index, onChange }) {
               </select>
             </label>
             <label>
-              <span>Option</span>
-              <select className="input app-modern-select" required disabled={!source} value={validOption ? rule.value : ""}
-                onChange={(event) => onChange({ fieldKey: source.key, operator, value: event.target.value })}>
-                <option value="">Choose an option…</option>
-                {(source?.options || []).filter(Boolean).map((option, i) => <option key={i} value={option}>{option}</option>)}
+              <span>{checkboxSource ? "Checkbox state" : "Option"}</span>
+              <select className="input app-modern-select" required disabled={!source} value={validOption ? String(rule.value) : ""}
+                onChange={(event) => onChange({ fieldKey: source.key, operator, value: checkboxSource && event.target.value !== "" ? event.target.value === "true" : event.target.value })}>
+                <option value="">Choose {checkboxSource ? "a state" : "an option"}…</option>
+                {checkboxSource ? (
+                  <><option value="true">Checked</option><option value="false">Unchecked</option></>
+                ) : (source?.options || []).filter(Boolean).map((option, i) => <option key={i} value={option}>{option}</option>)}
               </select>
             </label>
           </div>
@@ -1058,7 +1061,12 @@ function RequestForm({ existing, onClose }) {
       (!Array.isArray(values[key]) || values[key].length === 0),
   );
   const liveValues = useRef({ typeId, title, values, schema });
-  liveValues.current = { typeId, title, values: stripHiddenFields(schema, values), schema };
+  const cleanValues = stripHiddenFields(schema, values);
+  const checkboxTriggers = new Set(Object.values(schema || {}).map((field) => field.visibleWhen?.fieldKey).filter(Boolean));
+  for (const [key, field] of activeFields) {
+    if (field.type === "checkbox" && checkboxTriggers.has(key) && cleanValues[key] == null) cleanValues[key] = false;
+  }
+  liveValues.current = { typeId, title, values: cleanValues, schema };
   const save = useMutation({
     mutationFn: async (submit) => {
       // Mutations may retain an older render callback while inputs are changing.

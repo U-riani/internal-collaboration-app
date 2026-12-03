@@ -28,7 +28,7 @@ export const formSchema = z
         visibleWhen: z.object({
           fieldKey: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,59}$/),
           operator: z.enum(["equals", "contains"]),
-          value: z.string().min(1).max(120),
+          value: z.union([z.string().min(1).max(120), z.boolean()]),
         }).strict().optional(),
       })
       .strict(),
@@ -73,12 +73,13 @@ export function validateForm(schema, data, { draft = false } = {}) {
   for (const key of Object.keys(data))
     if (!Object.hasOwn(schema, key)) errors.push(`Unknown field: ${key}`);
   const active = new Set(visibleFieldEntries(schema, data).map(([key]) => key));
+  const checkboxTriggers = new Set(Object.values(schema).map((field) => field.visibleWhen?.fieldKey).filter((key) => key && schema[key]?.type === "checkbox"));
   for (const [key, field] of Object.entries(schema)) {
     if (!active.has(key)) {
       if (Object.hasOwn(data, key)) errors.push(`${field.label} is hidden and must not be submitted`);
       continue;
     }
-    const value = data[key];
+    const value = checkboxTriggers.has(key) ? data[key] ?? false : data[key];
     const empty =
       value === undefined ||
       value === null ||

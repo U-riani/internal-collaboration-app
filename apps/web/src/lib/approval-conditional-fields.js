@@ -6,9 +6,13 @@ export function conditionalRuleError(schema, key) {
   if (!rule) return null;
   const source = Object.hasOwn(schema, rule.fieldKey) ? schema[rule.fieldKey] : undefined;
   if (!source || rule.fieldKey === key) return "Choose another existing trigger field.";
-  if (!["select", "multi_select"].includes(source.type)) return "The trigger must be Select or Multi Select.";
-  if (rule.operator !== (source.type === "select" ? "equals" : "contains")) return "Choose the correct operator for the trigger field.";
-  if (typeof rule.value !== "string" || !rule.value || !source.options?.includes(rule.value)) return "Choose an existing option from the trigger field.";
+  if (!["select", "multi_select", "checkbox"].includes(source.type)) return "The trigger must be Select, Multi Select or Checkbox.";
+  if (rule.operator !== (source.type === "multi_select" ? "contains" : "equals")) return "Choose the correct operator for the trigger field.";
+  if (source.type === "checkbox") {
+    if (typeof rule.value !== "boolean") return "Choose Checked or Unchecked.";
+  } else if (typeof rule.value !== "string" || !rule.value || !source.options?.includes(rule.value)) {
+    return "Choose an existing option from the trigger field.";
+  }
   const seen = new Set([key]);
   let next = rule.fieldKey;
   while (next && Object.hasOwn(schema, next)) {
@@ -32,7 +36,9 @@ export function visibleFieldEntries(schema, values = {}) {
     if (rule) {
       result = false;
       if (!conditionalRuleError(fields, key) && visible(rule.fieldKey)) {
-        const value = Object.hasOwn(values, rule.fieldKey) ? values[rule.fieldKey] : undefined;
+        const raw = Object.hasOwn(values, rule.fieldKey) ? values[rule.fieldKey] : undefined;
+        // An untouched visible checkbox renders unchecked. Do not coerce strings or numbers.
+        const value = fields[rule.fieldKey].type === "checkbox" ? raw ?? false : raw;
         result = rule.operator === "equals" ? value === rule.value : Array.isArray(value) && value.includes(rule.value);
       }
     }

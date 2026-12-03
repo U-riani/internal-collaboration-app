@@ -29,3 +29,31 @@ describe("conditional approval fields", () => {
     expect(stripHiddenFields({ note: { type: "text" } }, { note: "old" })).toEqual({ note: "old" });
   });
 });
+
+describe("checkbox conditional fields", () => {
+  const rules = {
+    flag: { type: "checkbox" },
+    evidence: { type: "file", visibleWhen: { fieldKey: "flag", operator: "equals", value: true } },
+    reason: { type: "text", visibleWhen: { fieldKey: "flag", operator: "equals", value: false } },
+  };
+  const shown = (data) => visibleFieldEntries(rules, data).map(([key]) => key);
+  it("shows unchecked fields initially and toggles checked fields", () => {
+    expect(shown({})).toEqual(["flag", "reason"]);
+    expect(shown({flag: false})).toEqual(["flag", "reason"]);
+    expect(shown({flag: true})).toEqual(["flag", "evidence"]);
+    expect(shown({flag: "false"})).toEqual(["flag"]);
+  });
+  it("clears files and values when the checkbox changes", () => {
+    expect(stripHiddenFields(rules, {flag: false, evidence: ["file-id"], reason: "ok"})).toEqual({flag: false, reason: "ok"});
+    expect(stripHiddenFields(rules, {flag: true, reason: "old"})).toEqual({flag: true});
+  });
+  it("does not activate unchecked conditions on a hidden trigger", () => {
+    const nested = { ...rules, category: schema.category,
+      flag: { ...rules.flag, visibleWhen: {fieldKey:"category",operator:"equals",value:"IT"} } };
+    expect(visibleFieldEntries(nested, {category:"Other"}).map(([key]) => key)).toEqual(["category"]);
+  });
+  it("rejects string checkbox rules and boolean select rules", () => {
+    expect(conditionalRuleError({...rules, evidence:{...rules.evidence,visibleWhen:{fieldKey:"flag",operator:"equals",value:"true"}}}, "evidence")).toMatch(/Checked or Unchecked/);
+    expect(conditionalRuleError({...schema, note:{...schema.note,visibleWhen:{fieldKey:"category",operator:"equals",value:false}}}, "note")).toMatch(/existing option/);
+  });
+});
