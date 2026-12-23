@@ -65,16 +65,20 @@ describe("Messages inline images", () => {
     expect(isImageOnlyMessage(null)).toBe(false);
   });
 
-  it("renders photo-only content without an empty text paragraph or extra top margin", () => {
-    expect(chat).toContain('const imageOnly = isImageOnlyMessage(m);');
-    expect(chat).toContain('imageOnly ? "chat-image-only-bubble" : ""');
-    expect(chat).toContain('{!imageOnly && (');
-    expect(chat).toContain('className={imageOnly ? "" : "mt-2"}');
-    expect(imageStyles).toContain('.chat-message-bubble.chat-image-only-bubble');
+  it("keeps attachment-only cards standalone and attaches captions below media", () => {
+    expect(chat).toContain('const hasAttachments = !m.deletedAt && m.attachments.length > 0;');
+    expect(chat).toContain('hasAttachments ? "chat-attachment-message" : ""');
+    expect(chat).toContain('hasAttachments && hasMessageBody ? "chat-attachment-with-body" : ""');
+    expect(chat).toContain('{hasMessageText && (');
+    expect(chat).toContain('hasAttachments ? "chat-message-caption" : "chat-message-text"');
+    expect(chat.indexOf('<MessageAttachments items={m.attachments}')).toBeLessThan(chat.indexOf('{hasMessageText && ('));
+    expect(imageStyles).toContain('.chat-attachment-message.chat-attachment-with-body');
+    expect(imageStyles).toContain('flex-wrap: nowrap;');
+    expect(imageStyles).toContain('.chat-message-bubble.chat-attachment-message');
     expect(imageStyles).toContain('background: transparent;');
     expect(imageStyles).toContain('background-image: none;');
     expect(imageStyles).toContain('box-shadow: none;');
-    expect(imageStyles).toContain('.chat-image-only-bubble .message-image-attachment');
+    expect(imageStyles).toContain('border: 1px solid var(--chat-attachment-outline);');
   });
 
   it("keeps exactly one thumbnail in the chat and shows +N for additional images", () => {
