@@ -24,6 +24,7 @@ import {
   EllipsisVertical,
   LogOut,
   Reply,
+  Forward,
   Pencil,
   Trash2,
   X,
@@ -41,7 +42,6 @@ import {
   Sparkles,
   Trophy,
   Hash,
-  Check,
   UserRound,
   UserRoundPlus,
   UserRoundMinus,
@@ -52,6 +52,8 @@ import {
 import { api, uploadFiles } from "../lib/api.js";
 import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
 import MessageAttachments from "../components/MessageAttachments.jsx";
+import ForwardMessageModal from "../components/ForwardMessageModal.jsx";
+import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { getMessageGroupPosition } from "../lib/message-grouping.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../hooks/useSocket.js";
@@ -660,8 +662,6 @@ function NewChat({ onClose, onCreated }) {
   const [group, setGroup] = useState(false);
   const [name, setName] = useState("");
   const [members, setMembers] = useState([]);
-  const [memberSearch, setMemberSearch] = useState("");
-
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () => api("/users").then((r) => r.data),
@@ -670,14 +670,13 @@ function NewChat({ onClose, onCreated }) {
     () => (users.data || []).filter((person) => person.id !== user.id && person.status === "ACTIVE"),
     [users.data, user.id],
   );
-  const filteredColleagues = useMemo(() => {
-    const query = memberSearch.trim().toLocaleLowerCase();
-    if (!query) return colleagues;
-    return colleagues.filter((person) =>
-      [person.displayName, person.jobTitle, person.department?.name, person.email]
-        .some((value) => value?.toLocaleLowerCase().includes(query)),
-    );
-  }, [colleagues, memberSearch]);
+  const colleagueOptions = useMemo(() => colleagues.map((person) => ({
+    value: person.id,
+    label: person.displayName,
+    userId: person.id,
+    photoUrl: person.avatarUrl,
+    searchTerms: [person.jobTitle, person.department?.name, person.email],
+  })), [colleagues]);
 
   const save = useMutation({
     mutationFn: () =>
@@ -793,70 +792,18 @@ function NewChat({ onClose, onCreated }) {
             </label>
           )}
 
-          <div className="new-conversation-members-heading">
-            <span>{group ? "Members" : "Person / Colleague"}</span>
-            <span>Search colleagues</span>
-          </div>
-          <div className="new-conversation-people-panel">
-            <label className="new-conversation-search">
-              <Search size={19} aria-hidden="true" />
-              <input
-                type="search"
-                aria-label="Search colleagues"
-                placeholder="Type name or branch to filter..."
-                value={memberSearch}
-                onChange={(event) => setMemberSearch(event.target.value)}
-                autoComplete="off"
-              />
-            </label>
-            <div
-              className="new-conversation-people-list"
-              role={group ? "group" : "radiogroup"}
-              aria-label={group ? "Select group members" : "Select a colleague"}
-            >
-              {users.isLoading ? (
-                <p className="new-conversation-list-state">Loading colleagues…</p>
-              ) : users.error ? (
-                <ErrorBox error={users.error} />
-              ) : !filteredColleagues.length ? (
-                <p className="new-conversation-list-state">
-                  {memberSearch.trim() ? "No matching colleagues found." : "No colleagues available."}
-                </p>
-              ) : (
-                filteredColleagues.map((person, index) => {
-                  const isSelected = members.includes(person.id);
-                  return (
-                    <button
-                      key={person.id}
-                      type="button"
-                      role={group ? "checkbox" : "radio"}
-                      aria-checked={isSelected}
-                      className={"new-conversation-person" + (isSelected ? " is-selected" : "")}
-                      onClick={() => toggleMember(person.id)}
-                    >
-                      <Avatar
-                        name={person.displayName}
-                        userId={person.id}
-                        photoUrl={person.avatarUrl}
-                        className={"new-conversation-person-avatar avatar-tone-" + (index % 4)}
-                      />
-                      <span className="new-conversation-person-details">
-                        <span className="new-conversation-person-name">
-                          {person.displayName}
-                        </span>
-                        <span className="new-conversation-person-subtitle">
-                          {[person.jobTitle, person.department?.name].filter(Boolean).join(" · ") || "Colleague"}
-                        </span>
-                      </span>
-                      <span className={"new-conversation-check" + (isSelected ? " is-selected" : "")} aria-hidden="true">
-                        {isSelected && <Check size={13} strokeWidth={3} />}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <FilterMultiSelect
+            label={group ? "Members" : "Person / Colleague"}
+            options={colleagueOptions}
+            values={members}
+            onToggle={toggleMember}
+            single={!group}
+            searchLabel="Search colleagues"
+            searchPlaceholder="Type name or branch to filter..."
+            listLabel={group ? "Select group members" : "Select a colleague"}
+            listState={users.isLoading ? "Loading colleagues…" : users.error ? <ErrorBox error={users.error} /> : null}
+            emptyMessage={(needle) => needle ? "No matching colleagues found." : "No colleagues available."}
+          />
           <div className="new-conversation-helper">
             <span className="new-conversation-hint">
               <span className="new-conversation-hint-dot" aria-hidden="true" />
@@ -1184,7 +1131,7 @@ function GroupRenameModal({ conversation, onClose }) {
   );
 }
 export default function ChatPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const qc = useQueryClient();
   const lastChatKey = `${LAST_CHAT_KEY}:${user.id}`;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1213,6 +1160,13 @@ export default function ChatPage() {
   const [editing, setEditing] = useState(null);
   const [editText, setEditText] = useState("");
   const [deleting, setDeleting] = useState(null);
+  const [forwarding, setForwarding] = useState(null);
+  const [forwardNotice, setForwardNotice] = useState("");
+  useEffect(() => {
+    if (!forwardNotice) return;
+    const timer = window.setTimeout(() => setForwardNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [forwardNotice]);
   const [receiptDetails, setReceiptDetails] = useState(null);
   const [unreadMarker, setUnreadMarker] = useState(null);
   const [nearBottom, setNearBottom] = useState(true);
@@ -2442,6 +2396,9 @@ export default function ChatPage() {
                                   toggleMessageActions(event, m.id);
                                 } : undefined}
                               >
+                                {m.isForwarded && !m.deletedAt && (
+                                  <div className="chat-message-forwarded"><Forward size={12} aria-hidden="true" /> Forwarded</div>
+                                )}
                                 {m.replyToMessage && (
                                   <div className="chat-message-reply border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
                                     {m.replyToMessage.sender.displayName}:{" "}
@@ -2516,6 +2473,16 @@ export default function ChatPage() {
                                   >
                                     <Reply size={12} />
                                   </button>
+                                  {m.type !== "SYSTEM" && hasPermission?.("messages.send") && (
+                                    <button type="button" title="Forward message" aria-label="Forward message"
+                                      className="icon-btn p-1" onClick={() => {
+                                        setReactionFor(null);
+                                        setActiveMessageId(null);
+                                        setForwarding({ ...m, conversationId: selectedId });
+                                      }}>
+                                      <Forward size={12} />
+                                    </button>
+                                  )}
                                   <div className="relative">
                                     <button
                                       type="button"
@@ -2824,6 +2791,21 @@ export default function ChatPage() {
           </div>
         </Modal>
       )}
+      {forwarding && (
+        <ForwardMessageModal key={forwarding.id} message={forwarding}
+          conversations={conversations.data || []} userId={user.id}
+          canFindPeople={Boolean(hasPermission?.("conversations.create") && hasPermission?.("users.read"))}
+          onClose={() => setForwarding(null)}
+          onForwarded={(messages) => {
+            setForwarding(null);
+            setForwardNotice(messages.length === 1 ? "Message forwarded" : `Message forwarded to ${messages.length} chats`);
+            qc.invalidateQueries({ queryKey: ["conversations"] });
+            for (const message of messages)
+              qc.invalidateQueries({ queryKey: ["messages", message.conversationId] });
+          }}
+        />
+      )}
+      {forwardNotice && <div className="chat-forward-notice" role="status">{forwardNotice}</div>}
       {editing && (
         <Modal title="Edit message" onClose={() => setEditing(null)}>
           <textarea

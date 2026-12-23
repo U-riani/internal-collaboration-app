@@ -6,7 +6,7 @@ import { parse } from "../lib/validation.js";
 import { hasPermission, hasRole } from "../lib/authz.js";
 import { HttpError } from "../lib/http-error.js";
 import { audit } from "../lib/audit.js";
-import { createNotification } from "../lib/notifications.js";
+import { createNotification, publishNotification } from "../lib/notifications.js";
 import { queuePushNotification } from "../lib/push-notifications.js";
 
 const createSchema = z.object({
@@ -56,6 +56,15 @@ const messageSchema = z
     (x) => x.content.length || x.attachmentIds.length,
     "Write a message or attach a file",
   );
+
+const forwardSchema = z.strictObject({
+  conversationIds: z.array(z.uuid()).max(20).default([]),
+  userIds: z.array(z.uuid()).max(20).default([]),
+}).refine(({ conversationIds, userIds }) =>
+  conversationIds.length + userIds.length > 0 &&
+  conversationIds.length + userIds.length <= 20,
+  "Select between 1 and 20 recipients",
+);
 
 const editSchema = z.object({ content: z.string().trim().min(1).max(20000) });
 const reactionSchema = z.object({
@@ -707,6 +716,129 @@ export default async function conversationRoutes(app) {
       .emit("message:created", enrichedMessage);
     reply.status(201);
     return { success: true, data: enrichedMessage };
+  });
+
+  // Forwarding deliberately grants access only to attachments already linked to
+  // an accessible, live message. Never accept arbitrary file IDs from clients.
+  app.post("/conversations/:id/messages/:messageId/forward", async (request, reply) => {
+    const { id, messageId } = parse(z.object({ id: z.uuid(), messageId: z.uuid() }), request.params);
+    const input = parse(forwardSchema, request.body);
+    const actor = request.authUser;
+    if (!hasPermission(actor, "messages.send"))
+      throw new HttpError(403, "PERMISSION_DENIED", "You cannot send messages");
+
+    // All destinations, snapshots, receipts, audit and notification rows commit
+    // together. A denied destination must never leave a partially forwarded batch.
+    const result = await app.prisma.$transaction(async (tx) => {
+      await requireMembership({ prisma: tx }, id, actor.id);
+      const source = await tx.message.findFirst({
+        where: { id: messageId, conversationId: id, deletedAt: null, type: { not: "SYSTEM" } },
+        include: { attachments: { include: { file: { include: { driveItem: true } } } } },
+      });
+      if (!source)
+        throw new HttpError(404, "MESSAGE_NOT_FOUND", "Message was not found");
+      if (!source.content.trim() && !source.attachments.length)
+        throw new HttpError(400, "MESSAGE_EMPTY", "There is nothing to forward");
+      if (source.attachments.some(({ file }) =>
+        !file || file.deletedAt || file.scanStatus === "INFECTED" || file.driveItem))
+        throw new HttpError(403, "ATTACHMENT_ACCESS_DENIED", "An attachment cannot be forwarded");
+
+      const destinationIds = new Set(input.conversationIds);
+      const createdConversations = [];
+      for (const userId of [...new Set(input.userIds)].sort()) {
+        if (userId === actor.id)
+          throw new HttpError(400, "INVALID_MEMBERS", "Select another active colleague");
+        const person = await tx.user.findFirst({ where: { id: userId, status: "ACTIVE" }, select: { id: true } });
+        if (!person)
+          throw new HttpError(400, "INVALID_MEMBERS", "Select active organization members");
+        const directKey = [actor.id, userId].sort().join(":");
+        let direct = await tx.conversation.findUnique({ where: { directKey } });
+        if (!direct) {
+          if (!hasPermission(actor, "conversations.create"))
+            throw new HttpError(403, "PERMISSION_DENIED", "You cannot create conversations");
+          direct = await tx.conversation.create({
+            data: {
+              type: "DIRECT", directKey, ownerId: actor.id,
+              members: { create: [
+                { userId: actor.id, role: "OWNER" }, { userId, role: "MEMBER" },
+              ] },
+            },
+          });
+          createdConversations.push({ id: direct.id, userIds: [actor.id, userId] });
+          await audit(app, request, {
+            actionType: "CONVERSATION_CREATED", entityType: "CONVERSATION",
+            entityId: direct.id, afterData: { type: "DIRECT", memberCount: 2 },
+          }, tx);
+        }
+        await requireMembership({ prisma: tx }, direct.id, userId);
+        destinationIds.add(direct.id);
+      }
+
+      const destinations = [];
+      for (const conversationId of [...destinationIds].sort()) {
+        const membership = await requireMembership({ prisma: tx }, conversationId, actor.id);
+        const conversation = await tx.conversation.findUnique({ where: { id: conversationId } });
+        if (!conversation || conversation.isArchived ||
+          (conversation.type === "ANNOUNCEMENT" && membership.role === "MEMBER"))
+          throw new HttpError(403, "POST_DENIED", "You cannot post to this conversation");
+        const members = await tx.conversationMember.findMany({
+          where: { conversationId, leftAt: null, userId: { not: actor.id } },
+          select: { userId: true },
+        });
+        destinations.push({ conversationId, members });
+      }
+
+      const messages = [];
+      const notificationRows = [];
+      for (const { conversationId, members } of destinations) {
+        const message = await tx.message.create({
+          data: {
+            conversationId, senderId: actor.id, content: source.content,
+            type: source.type, isForwarded: true,
+            attachments: { create: source.attachments.map(({ fileId }) => ({ fileId })) },
+            receipts: { create: members.map(({ userId }) => ({ userId })) },
+          },
+          include: messageInclude,
+        });
+        messages.push(message);
+        await tx.conversation.update({
+          where: { id: conversationId }, data: { updatedAt: new Date() },
+        });
+        await audit(app, request, {
+          actionType: "MESSAGE_FORWARDED", entityType: "MESSAGE", entityId: message.id,
+          metadata: { conversationId, sourceMessageId: source.id, attachmentCount: source.attachments.length },
+        }, tx);
+        notificationRows.push(...members.map(({ userId }) => ({
+          userId, type: "MESSAGE", title: `New message from ${actor.displayName}`,
+          body: source.content.slice(0, 180) || "Attachment",
+          relatedEntityType: "MESSAGE", relatedEntityId: message.id,
+        })));
+      }
+      const notifications = notificationRows.length
+        ? await tx.notification.createManyAndReturn({ data: notificationRows })
+        : [];
+      return { messages, notifications, createdConversations };
+    }, { isolationLevel: "Serializable", timeout: 15000 });
+
+    // Existing and newly created conversations receive the same realtime events
+    // as normal sends. No event is emitted for a rolled-back transaction.
+    for (const conversation of result.createdConversations) {
+      for (const userId of conversation.userIds)
+        app.io?.in(`user:${userId}`).socketsJoin(`conversation:${conversation.id}`);
+      app.io?.to(conversation.userIds.map((userId) => `user:${userId}`))
+        .emit("conversation:updated", { id: conversation.id });
+    }
+    for (const message of result.messages)
+      app.io?.to(`conversation:${message.conversationId}`).emit("message:created", message);
+    // Notification records are already durable. A push transport failure must
+    // not turn a committed forward into a failed request that users retry.
+    const publications = await Promise.allSettled(result.notifications.map((notification) =>
+      publishNotification(app, notification)));
+    for (const publication of publications)
+      if (publication.status === "rejected")
+        request.log.warn({ err: publication.reason }, "Forward notification delivery failed");
+    reply.status(201);
+    return { success: true, data: result.messages };
   });
 
   app.get("/conversations/:id/pins", async (request) => {

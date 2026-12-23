@@ -1,0 +1,44 @@
+/* Reuse the exact Tasks FilterMultiSelect rules with the current app palette. */
+:is(.forward-message-dialog, .new-conversation-dialog) {
+  --task-muted: var(--app-muted);
+  --task-border: var(--app-border-strong);
+  --task-surface-raised: var(--app-surface-raised);
+  --task-control: var(--app-surface-input);
+  --task-subtle: var(--app-muted);
+  --task-text: var(--app-text);
+  --task-hover: var(--app-interactive-hover);
+  --task-surface: var(--app-surface);
+}
+.app-theme-dark .modal.forward-message-dialog { width: min(460px, calc(100vw - 24px)); }
+.forward-message-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.forward-message-preview {
+  display: grid; gap: 6px; padding: 10px 12px; min-width: 0;
+  border: 1px solid var(--app-border); border-radius: 9px;
+  background: var(--app-surface-input); color: var(--app-text);
+}
+.forward-message-preview-label, .forward-message-files {
+  display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px;
+}
+.forward-message-preview-label { color: var(--app-muted); font-weight: 600; }
+.forward-message-files svg { flex-shrink: 0; }
+.forward-message-files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.forward-message-preview p {
+  margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+:is(.forward-message-dialog, .new-conversation-dialog) .filter-multiselect-options { max-height: min(260px, 34dvh); }
+.forward-message-hint { margin: 0; font-size: 11px; color: var(--app-muted); }
+.forward-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.forward-message-buttons { display: flex; gap: 8px; margin-left: auto; }
+.forward-message-buttons .btn-primary { display: inline-flex; align-items: center; gap: 6px; }
+.messages-page .chat-message-forwarded {
+  display: flex; align-items: center; align-self: stretch; gap: 5px;
+  font-size: 10px; font-style: italic; opacity: .75; margin-bottom: 4px;
+}
+.messages-page .chat-attachment-message > .chat-message-forwarded { padding: 4px 7px 0; margin: 0; }
+.chat-forward-notice {
+  position: fixed; z-index: 60; bottom: 20px; right: 20px; padding: 10px 14px;
+  background: var(--app-surface-raised); color: var(--app-text);
+  border: 1px solid var(--app-border-strong); border-radius: 9px; font-size: 12px;
+  box-shadow: 0 5px 18px #0003;
+}

@@ -282,6 +282,7 @@ model Message {
   replies          Message[]           @relation("MessageReplies")
   type             MessageType         @default(TEXT)
   content          String
+  isForwarded      Boolean             @default(false)
   editedAt         DateTime?
   deletedAt        DateTime?
   attachments      MessageAttachment[]

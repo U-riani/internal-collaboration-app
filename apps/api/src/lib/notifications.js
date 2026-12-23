@@ -1,6 +1,13 @@
 import { queuePushNotification } from "./push-notifications.js";
 import { queueNativePushNotification } from "./native-push.js";
 
+// Publish only after the notification row has committed.
+export async function publishNotification(app, notification) {
+  app.io?.to(`user:${notification.userId}`).emit("notification:created", notification);
+  await queuePushNotification(app, notification);
+  await queueNativePushNotification(app, notification);
+}
+
 export async function createNotification(app, input) {
   let data = input;
   if (
@@ -31,16 +38,12 @@ export async function createNotification(app, input) {
       where: { deduplicationKey: data.deduplicationKey },
     });
     if (inserted.count && notification) {
-      app.io?.to(`user:${input.userId}`).emit("notification:created", notification);
-      await queuePushNotification(app, notification);
-      await queueNativePushNotification(app, notification);
+      await publishNotification(app, notification);
     }
     return notification;
   }
 
   const notification = await app.prisma.notification.create({ data });
-  app.io?.to(`user:${input.userId}`).emit("notification:created", notification);
-  await queuePushNotification(app, notification);
-  await queueNativePushNotification(app, notification);
+  await publishNotification(app, notification);
   return notification;
 }

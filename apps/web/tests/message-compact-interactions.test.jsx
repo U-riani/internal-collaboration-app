@@ -19,7 +19,7 @@ vi.mock("../src/lib/api.js", () => ({
 }));
 vi.mock("../src/hooks/useSocket.js", () => ({ useSocket: () => ({ current: null }) }));
 vi.mock("../src/context/AuthContext.jsx", () => ({
-  useAuth: () => ({ user: { id: "me", displayName: "Me" } }),
+  useAuth: () => ({ user: { id: "me", displayName: "Me" }, hasPermission: (permission) => permission === "messages.send" }),
 }));
 
 const sender = { id: "me", displayName: "Me" };
@@ -161,5 +161,110 @@ describe("compact chat UI", () => {
     expect(media).toMatch(/\.message-attachments > \.attachments\s*\{[^}]*flex-direction: column;[^}]*flex-wrap: nowrap;/);
     expect(media).toMatch(/\.message-attachments \.attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
     expect(media).toMatch(/\.message-image-attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
+  });
+
+  it("opens Forward from a received message and displays the Forwarded label", async () => {
+    const original = api.getMockImplementation();
+    api.mockImplementation(async (path, ...args) => {
+      if (path === "/conversations/team/messages") return {
+        data: [{ ...makeMessage("forwarded", colleague, 0), isForwarded: true }],
+        meta: { nextCursor: null },
+      };
+      if (path === "/conversations/team/messages/forwarded/forward")
+        return { data: [{ id: "new", conversationId: "team" }] };
+      return original(path, ...args);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter><ChatPage /></MemoryRouter></QueryClientProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Project team/ }));
+    expect(await screen.findByText("Forwarded")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Message forwarded\. Press Enter/ }));
+    await user.click(within(screen.getByRole("toolbar", { name: "Message actions" })).getByRole("button", { name: "Forward message" }));
+    const dialog = screen.getByRole("dialog", { name: "Forward message" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Recipients: Project team" }));
+    await user.click(within(dialog).getByRole("button", { name: "Forward" }));
+    expect(await screen.findByText("Message forwarded")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Forward message" })).toBeNull();
+  });
+
+  describe("shared new conversation recipient picker", () => {
+    const alice = { id: "alice", displayName: "Alice", status: "ACTIVE", jobTitle: "Accountant", department: { name: "Finance" }, email: "alice@example.test" };
+    const bob = { id: "bob", displayName: "Bob", status: "ACTIVE", jobTitle: "Developer", department: { name: "Technology" }, email: "bob@example.test" };
+
+    async function openNewChat() {
+      const original = api.getMockImplementation();
+      api.mockImplementation(async (path, ...args) => {
+        if (path === "/users") return { data: [alice, bob,
+          { ...sender, status: "ACTIVE" }, { id: "inactive", displayName: "Inactive", status: "DISABLED" }] };
+        if (path === "/conversations" && args[0]?.method === "POST") {
+          const input = JSON.parse(args[0].body);
+          return { data: { id: "created", type: input.type, name: input.name,
+            members: [{ userId: sender.id, user: sender }, ...input.memberIds.map((id) => ({
+              userId: id, user: [alice, bob].find((person) => person.id === id),
+            }))], messages: [], updatedAt: "2026-11-06T10:03:00Z" } };
+        }
+        return original(path, ...args);
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<QueryClientProvider client={client}><MemoryRouter><ChatPage /></MemoryRouter></QueryClientProvider>);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "New conversation" }));
+      const dialog = screen.getByRole("dialog", { name: "New conversation" });
+      await within(dialog).findByRole("radio", { name: "Person / Colleague: Alice" });
+      return { user, dialog, controls: within(dialog) };
+    }
+
+    it("keeps Direct single-select semantics, shared styling and the original POST payload", async () => {
+      const { user, dialog, controls } = await openNewChat();
+      const first = controls.getByRole("radio", { name: "Person / Colleague: Alice" });
+      const second = controls.getByRole("radio", { name: "Person / Colleague: Bob" });
+      expect(dialog.querySelector(".filter-multiselect-panel")).toBeTruthy();
+      expect(controls.getAllByRole("radio")).toHaveLength(2);
+      expect(controls.getByRole("button", { name: "Start conversation" }).disabled).toBe(true);
+      await user.click(first);
+      await user.click(second);
+      expect(first.checked).toBe(false);
+      expect(second.checked).toBe(true);
+      await user.click(second);
+      expect(second.checked).toBe(true);
+      expect(controls.getByText("1 member selected")).toBeTruthy();
+      await user.click(controls.getByRole("button", { name: "Start conversation" }));
+      await waitFor(() => {
+        const request = api.mock.calls.find(([path, init]) => path === "/conversations" && init?.method === "POST");
+        expect(JSON.parse(request[1].body)).toEqual({ type: "DIRECT", memberIds: ["bob"] });
+      });
+    });
+
+    it("keeps Group multi-select, search fields, selection reset and the original POST payload", async () => {
+      const { user, controls } = await openNewChat();
+      await user.click(controls.getByRole("radio", { name: "Person / Colleague: Alice" }));
+      const search = controls.getByRole("searchbox", { name: "Search colleagues" });
+      await user.type(search, "Technology");
+      expect(controls.getAllByRole("radio")).toHaveLength(1);
+      expect(controls.getByRole("radio", { name: "Person / Colleague: Bob" })).toBeTruthy();
+      await user.click(controls.getByRole("button", { name: "Group" }));
+      expect(search.value).toBe("Technology");
+      expect(controls.getByText("0 members selected")).toBeTruthy();
+      await user.click(controls.getByRole("checkbox", { name: "Members: Bob" }));
+      await user.clear(search);
+      await user.type(search, "Accountant");
+      expect(controls.getAllByRole("checkbox")).toHaveLength(1);
+      await user.click(controls.getByRole("checkbox", { name: "Members: Alice" }));
+      await user.clear(search);
+      await user.type(search, "alice@example.test");
+      expect(controls.getAllByRole("checkbox")).toHaveLength(1);
+      expect(controls.getByRole("checkbox", { name: "Members: Alice" }).checked).toBe(true);
+      await user.clear(search);
+      expect(controls.getByRole("checkbox", { name: "Members: Bob" }).checked).toBe(true);
+      expect(controls.getByText("2 members selected")).toBeTruthy();
+      expect(controls.getByRole("button", { name: "Start conversation" }).disabled).toBe(true);
+      await user.type(controls.getByPlaceholderText("Enter a group name"), "New team");
+      await user.click(controls.getByRole("button", { name: "Start conversation" }));
+      await waitFor(() => {
+        const request = api.mock.calls.find(([path, init]) => path === "/conversations" && init?.method === "POST");
+        expect(JSON.parse(request[1].body)).toEqual({ type: "GROUP", name: "New team", memberIds: ["bob", "alice"] });
+      });
+    });
   });
 });
