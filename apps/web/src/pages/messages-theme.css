@@ -359,13 +359,20 @@
   display: inline-block;
   max-width: 100%;
   padding: 10px 13px;
-  border-radius: 15px;
+  border-radius: 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
   border: 1px solid transparent;
   background: #252a3d;
   color: #e1e5f4;
   box-shadow: none;
 }
 .messages-page .chat-message-bubble p { font-size: 12px; line-height: 1.65; }
+.messages-page .chat-message-text,
+.messages-page .chat-message-caption {
+  min-width: 0;
+  max-width: 100%;
+}
 .messages-page .chat-message-interactive { cursor: pointer; }
 .messages-page .chat-message-interactive:focus-visible {
   outline: 2px solid var(--app-ui-focus-ring, #8279ff);

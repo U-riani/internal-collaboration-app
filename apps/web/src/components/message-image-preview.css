@@ -1,25 +1,47 @@
-/* Messages only: media thumbnails use shared appearance and accent tokens. */
-/* Images without text should not sit inside the purple/gray message bubble.
-   Specificity intentionally beats own/incoming backgrounds in all four themes,
-   including the Light and OLED/Slate overrides. Mixed/text messages are unchanged. */
-.app-theme-dark .messages-page .chat-message-row:is(.chat-message-own, .chat-message-incoming) .chat-message-bubble.chat-image-only-bubble {
+/* Messages only: attachment cards are independent of the text bubble.
+   The explicit row/bubble classes win over Light and OLED/Slate backgrounds. */
+.app-theme-dark .messages-page .chat-message-row:is(.chat-message-own, .chat-message-incoming) .chat-message-bubble.chat-attachment-message {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 7px;
   background: transparent;
   background-image: none;
   box-shadow: none;
   color: var(--app-text);
+  text-align: left;
+  min-width: 0;
 }
-.app-theme-dark .messages-page .chat-image-only-bubble .message-image-attachment {
-  border: 0;
+.app-theme-dark .messages-page .chat-message-own .chat-message-bubble.chat-attachment-message {
+  align-items: flex-end;
+}
+.messages-page .chat-message-row {
+  --chat-attachment-outline: var(--app-border-strong);
+}
+.messages-page .chat-message-row.chat-message-own {
+  --chat-attachment-outline: var(--app-ui-accent-outline, var(--app-border-strong));
+}
+.app-theme-dark .messages-page .chat-message-row:is(.chat-message-own, .chat-message-incoming) .message-attachments .attachment {
+  border: 1px solid var(--chat-attachment-outline);
+  border-radius: 7px;
+  background: var(--app-surface-raised);
+  color: var(--app-text);
+  text-align: left;
+  min-width: 0;
+}
+.app-theme-dark .messages-page .chat-message-row:is(.chat-message-own, .chat-message-incoming) .message-image-attachment {
+  border: 1px solid var(--chat-attachment-outline);
+  border-radius: 7px;
   background: transparent;
 }
-
 .message-attachments {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-width: 100%;
   gap: 8px;
 }
 /* An entire photo collection occupies only one chat thumbnail. */

@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import ChatPage from "../src/pages/ChatPage.jsx";
-import { api, fetchAvatarImage } from "../src/lib/api.js";
+import { api, fetchAvatarImage, fetchImagePreview } from "../src/lib/api.js";
 
 vi.mock("../src/lib/api.js", () => ({
   api: vi.fn(),
   uploadFiles: vi.fn(),
   downloadFile: vi.fn(),
   fetchAvatarImage: vi.fn(),
+  fetchImagePreview: vi.fn(async () => { throw new Error("Preview fixture"); }),
+  downloadMessageImages: vi.fn(),
 }));
 vi.mock("../src/hooks/useSocket.js", () => ({ useSocket: () => ({ current: null }) }));
 vi.mock("../src/context/AuthContext.jsx", () => ({
@@ -37,6 +40,7 @@ beforeEach(() => {
   sessionStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
   fetchAvatarImage.mockRejectedValue(new Error("No avatar"));
+  fetchImagePreview.mockRejectedValue(new Error("Preview fixture"));
   api.mockImplementation(async (path) => {
     if (path === "/conversations") return { data: [{
       id: "team", type: "GROUP", name: "Project team", ownerId: "me",
@@ -88,5 +92,57 @@ describe("compact chat UI", () => {
     await user.click(first);
     await user.click(container.querySelector(".chat-messages-scroll"));
     expect(screen.queryByRole("toolbar", { name: "Message actions" })).toBeNull();
+  });
+
+  it("separates file/image cards from captions, and leaves ordinary text bubbles intact", async () => {
+    const existingApi = api.getMockImplementation();
+    const file = { file: { id: "doc", originalName: "report.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", sizeBytes: 100 } };
+    const image = { file: { id: "photo", originalName: "photo.png", mimeType: "image/png", sizeBytes: 100 } };
+    api.mockImplementation((path, ...args) => path === "/conversations/team/messages" ? Promise.resolve({
+      data: [
+        { ...makeMessage("text", sender, 0), content: "A long outgoing message" },
+        { ...makeMessage("file", sender, 1), content: "", attachments: [file] },
+        { ...makeMessage("mixed", sender, 2), content: "Report caption", attachments: [file, image] },
+        { ...makeMessage("photo", colleague, 3), content: "", attachments: [image] },
+        { ...makeMessage("reply", colleague, 4), content: "", attachments: [file], replyToMessage: { sender, content: "Quoted text" } },
+        { ...makeMessage("deleted", sender, 5), content: "", attachments: [file], deletedAt: "2026-11-06T10:05:01Z" },
+      ],
+      meta: { nextCursor: null },
+    }) : existingApi(path, ...args));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}><MemoryRouter><ChatPage /></MemoryRouter></QueryClientProvider>,
+    );
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Project team/ }));
+    const shell = (id) => container.querySelector('[data-chat-message-id="' + id + '"]');
+    await waitFor(() => expect(shell("deleted")).toBeTruthy());
+    const bubble = (id) => shell(id).querySelector(".chat-message-bubble");
+    expect(bubble("text").classList.contains("chat-attachment-message")).toBe(false);
+    expect(bubble("text").querySelector("p").textContent).toBe("A long outgoing message");
+    for (const id of ["file", "photo"]) {
+      expect(bubble(id).classList.contains("chat-attachment-message")).toBe(true);
+      expect(bubble(id).querySelector("p")).toBeNull();
+      expect(bubble(id).querySelector(".chat-message-caption")).toBeNull();
+    }
+    const mixed = bubble("mixed");
+    expect(mixed.classList.contains("chat-attachment-message")).toBe(true);
+    expect(mixed.querySelector(".chat-message-caption p").textContent).toBe("Report caption");
+    expect(mixed.querySelector(".chat-message-caption .message-attachments")).toBeNull();
+    expect(mixed.querySelector(":scope > .message-attachments .attachment")).toBeTruthy();
+    expect(mixed.querySelector(":scope > .message-attachments .message-image-attachment")).toBeTruthy();
+    expect(bubble("reply").querySelector(".chat-message-caption").textContent).toContain("Quoted text");
+    expect(bubble("deleted").textContent).toContain("Message deleted");
+    expect(bubble("deleted").querySelector(".message-attachments")).toBeNull();
+  });
+
+  it("keeps outgoing bubble positioning but aligns text left and uses compact theme-aware outlines", () => {
+    const messages = readFileSync(new URL("../src/pages/messages-theme.css", import.meta.url), "utf8");
+    const media = readFileSync(new URL("../src/components/message-image-preview.css", import.meta.url), "utf8");
+    expect(messages).toContain(".messages-page .chat-message-own .chat-message-content { text-align: right; }");
+    expect(messages).toMatch(/\.messages-page \.chat-message-bubble\s*\{[^}]*border-radius: 7px;[^}]*text-align: left;/);
+    expect(media).toMatch(/\.chat-message-bubble\.chat-attachment-message\s*\{[^}]*padding: 0;[^}]*background: transparent;/);
+    expect(media).toContain("--chat-attachment-outline: var(--app-ui-accent-outline, var(--app-border-strong));");
+    expect(media).toMatch(/\.message-attachments \.attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
+    expect(media).toMatch(/\.message-image-attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
   });
 });

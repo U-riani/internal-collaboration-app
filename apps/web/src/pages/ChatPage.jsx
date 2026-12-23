@@ -52,7 +52,6 @@ import {
 import { api, uploadFiles } from "../lib/api.js";
 import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
 import MessageAttachments from "../components/MessageAttachments.jsx";
-import { isImageOnlyMessage } from "../lib/image-preview.js";
 import { getMessageGroupPosition } from "../lib/message-grouping.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../hooks/useSocket.js";
@@ -2366,7 +2365,8 @@ export default function ChatPage() {
                     )}
                     {allMessages.map((m, index) => {
                       const own = m.senderId === user.id;
-                      const imageOnly = isImageOnlyMessage(m);
+                      const hasAttachments = !m.deletedAt && m.attachments.length > 0;
+                      const hasMessageBody = Boolean(m.deletedAt || m.replyToMessage || m.content?.trim() || !hasAttachments);
                       const { startsGroup, endsGroup } = getMessageGroupPosition(
                         allMessages,
                         index,
@@ -2427,7 +2427,7 @@ export default function ChatPage() {
                               )}
                               <div className="chat-message-shell" data-chat-message-id={m.id}>
                               <div
-                                className={`chat-message-bubble px-2.5 py-2 rounded-2xl ${own ? "bg-blue-600 text-white rounded-tr-md" : "bg-white border border-slate-200 rounded-tl-md"} ${imageOnly ? "chat-image-only-bubble" : ""} ${!m.deletedAt ? "chat-message-interactive" : ""}`}
+                                className={`chat-message-bubble ${hasAttachments ? "chat-attachment-message" : ""} ${!m.deletedAt ? "chat-message-interactive" : ""}`}
                                 role={!m.deletedAt ? "button" : undefined}
                                 tabIndex={!m.deletedAt ? 0 : undefined}
                                 aria-expanded={!m.deletedAt ? actionsOpen : undefined}
@@ -2441,27 +2441,27 @@ export default function ChatPage() {
                                   toggleMessageActions(event, m.id);
                                 } : undefined}
                               >
-                                {m.replyToMessage && (
-                                  <div className="border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
-                                    {m.replyToMessage.sender.displayName}:{" "}
-                                    {m.replyToMessage.content || "Message"}
-                                  </div>
-                                )}
-                                {!imageOnly && (
-                                  <p className="text-sm leading-6 whitespace-pre-wrap break-words">
-                                    {m.deletedAt ? (
-                                      <em className="opacity-60">
-                                        Message deleted
-                                      </em>
-                                    ) : (
-                                      m.content
+                                {hasMessageBody && (
+                                  <div className={hasAttachments ? "chat-message-bubble chat-message-caption" : "chat-message-text"}>
+                                    {m.replyToMessage && (
+                                      <div className="border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
+                                        {m.replyToMessage.sender.displayName}:{" "}
+                                        {m.replyToMessage.content || "Message"}
+                                      </div>
                                     )}
-                                  </p>
-                                )}
-                                {!m.deletedAt && m.attachments.length > 0 && (
-                                  <div className={imageOnly ? "" : "mt-2"}>
-                                    <MessageAttachments items={m.attachments} conversationId={selectedId} messageId={m.id} />
+                                    {(m.deletedAt || m.content?.trim() || !hasAttachments) && (
+                                      <p className="text-sm leading-6 whitespace-pre-wrap break-words">
+                                        {m.deletedAt ? (
+                                          <em className="opacity-60">Message deleted</em>
+                                        ) : (
+                                          m.content
+                                        )}
+                                      </p>
+                                    )}
                                   </div>
+                                )}
+                                {hasAttachments && (
+                                  <MessageAttachments items={m.attachments} conversationId={selectedId} messageId={m.id} />
                                 )}
                               </div>
                               {!m.deletedAt && reactionGroups.length > 0 && (
