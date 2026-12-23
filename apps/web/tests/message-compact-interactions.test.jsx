@@ -94,10 +94,11 @@ describe("compact chat UI", () => {
     expect(screen.queryByRole("toolbar", { name: "Message actions" })).toBeNull();
   });
 
-  it("separates file/image cards from captions, and leaves ordinary text bubbles intact", async () => {
+  it("combines attachments and bottom captions in one bubble, and leaves ordinary text bubbles intact", async () => {
     const existingApi = api.getMockImplementation();
     const file = { file: { id: "doc", originalName: "report.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", sizeBytes: 100 } };
     const image = { file: { id: "photo", originalName: "photo.png", mimeType: "image/png", sizeBytes: 100 } };
+    const secondFile = { file: { id: "pdf", originalName: "second.pdf", mimeType: "application/pdf", sizeBytes: 200 } };
     api.mockImplementation((path, ...args) => path === "/conversations/team/messages" ? Promise.resolve({
       data: [
         { ...makeMessage("text", sender, 0), content: "A long outgoing message" },
@@ -106,6 +107,8 @@ describe("compact chat UI", () => {
         { ...makeMessage("photo", colleague, 3), content: "", attachments: [image] },
         { ...makeMessage("reply", colleague, 4), content: "", attachments: [file], replyToMessage: { sender, content: "Quoted text" } },
         { ...makeMessage("deleted", sender, 5), content: "", attachments: [file], deletedAt: "2026-11-06T10:05:01Z" },
+        { ...makeMessage("file-caption", sender, 6), content: "Two files", attachments: [file, secondFile] },
+        { ...makeMessage("image-caption", colleague, 7), content: "Photo caption", attachments: [image] },
       ],
       meta: { nextCursor: null },
     }) : existingApi(path, ...args));
@@ -115,12 +118,13 @@ describe("compact chat UI", () => {
     );
     await userEvent.setup().click(await screen.findByRole("button", { name: /Project team/ }));
     const shell = (id) => container.querySelector('[data-chat-message-id="' + id + '"]');
-    await waitFor(() => expect(shell("deleted")).toBeTruthy());
+    await waitFor(() => expect(shell("image-caption")).toBeTruthy());
     const bubble = (id) => shell(id).querySelector(".chat-message-bubble");
     expect(bubble("text").classList.contains("chat-attachment-message")).toBe(false);
     expect(bubble("text").querySelector("p").textContent).toBe("A long outgoing message");
     for (const id of ["file", "photo"]) {
       expect(bubble(id).classList.contains("chat-attachment-message")).toBe(true);
+      expect(bubble(id).classList.contains("chat-attachment-with-body")).toBe(false);
       expect(bubble(id).querySelector("p")).toBeNull();
       expect(bubble(id).querySelector(".chat-message-caption")).toBeNull();
     }
@@ -130,7 +134,18 @@ describe("compact chat UI", () => {
     expect(mixed.querySelector(".chat-message-caption .message-attachments")).toBeNull();
     expect(mixed.querySelector(":scope > .message-attachments .attachment")).toBeTruthy();
     expect(mixed.querySelector(":scope > .message-attachments .message-image-attachment")).toBeTruthy();
-    expect(bubble("reply").querySelector(".chat-message-caption").textContent).toContain("Quoted text");
+    for (const id of ["mixed", "file-caption", "image-caption"]) {
+      const card = bubble(id);
+      expect(card.classList.contains("chat-attachment-with-body")).toBe(true);
+      expect(card.firstElementChild.classList.contains("message-attachments")).toBe(true);
+      expect(card.lastElementChild.className).toBe("chat-message-caption");
+      expect(card.querySelectorAll(".chat-message-bubble")).toHaveLength(0);
+    }
+    expect(bubble("file-caption").querySelectorAll(".attachments > .attachment")).toHaveLength(2);
+    expect(bubble("image-caption").querySelector(".message-image-attachment")).toBeTruthy();
+    expect(bubble("reply").firstElementChild.classList.contains("chat-message-reply")).toBe(true);
+    expect(bubble("reply").querySelector(".chat-message-reply").textContent).toContain("Quoted text");
+    expect(bubble("reply").querySelector(".chat-message-caption")).toBeNull();
     expect(bubble("deleted").textContent).toContain("Message deleted");
     expect(bubble("deleted").querySelector(".message-attachments")).toBeNull();
   });
@@ -142,6 +157,8 @@ describe("compact chat UI", () => {
     expect(messages).toMatch(/\.messages-page \.chat-message-bubble\s*\{[^}]*border-radius: 7px;[^}]*text-align: left;/);
     expect(media).toMatch(/\.chat-message-bubble\.chat-attachment-message\s*\{[^}]*padding: 0;[^}]*background: transparent;/);
     expect(media).toContain("--chat-attachment-outline: var(--app-ui-accent-outline, var(--app-border-strong));");
+    expect(media).toMatch(/\.chat-attachment-message\.chat-attachment-with-body\s*\{[^}]*align-items: stretch;[^}]*border: 1px solid var\(--chat-attachment-outline\);/);
+    expect(media).toMatch(/\.message-attachments > \.attachments\s*\{[^}]*flex-direction: column;[^}]*flex-wrap: nowrap;/);
     expect(media).toMatch(/\.message-attachments \.attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
     expect(media).toMatch(/\.message-image-attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
   });

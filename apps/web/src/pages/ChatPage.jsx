@@ -2366,7 +2366,8 @@ export default function ChatPage() {
                     {allMessages.map((m, index) => {
                       const own = m.senderId === user.id;
                       const hasAttachments = !m.deletedAt && m.attachments.length > 0;
-                      const hasMessageBody = Boolean(m.deletedAt || m.replyToMessage || m.content?.trim() || !hasAttachments);
+                      const hasMessageText = Boolean(m.deletedAt || m.content?.trim() || !hasAttachments);
+                      const hasMessageBody = Boolean(hasMessageText || m.replyToMessage);
                       const { startsGroup, endsGroup } = getMessageGroupPosition(
                         allMessages,
                         index,
@@ -2427,7 +2428,7 @@ export default function ChatPage() {
                               )}
                               <div className="chat-message-shell" data-chat-message-id={m.id}>
                               <div
-                                className={`chat-message-bubble ${hasAttachments ? "chat-attachment-message" : ""} ${!m.deletedAt ? "chat-message-interactive" : ""}`}
+                                className={`chat-message-bubble ${hasAttachments ? "chat-attachment-message" : ""} ${hasAttachments && hasMessageBody ? "chat-attachment-with-body" : ""} ${!m.deletedAt ? "chat-message-interactive" : ""}`}
                                 role={!m.deletedAt ? "button" : undefined}
                                 tabIndex={!m.deletedAt ? 0 : undefined}
                                 aria-expanded={!m.deletedAt ? actionsOpen : undefined}
@@ -2441,27 +2442,25 @@ export default function ChatPage() {
                                   toggleMessageActions(event, m.id);
                                 } : undefined}
                               >
-                                {hasMessageBody && (
-                                  <div className={hasAttachments ? "chat-message-bubble chat-message-caption" : "chat-message-text"}>
-                                    {m.replyToMessage && (
-                                      <div className="border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
-                                        {m.replyToMessage.sender.displayName}:{" "}
-                                        {m.replyToMessage.content || "Message"}
-                                      </div>
-                                    )}
-                                    {(m.deletedAt || m.content?.trim() || !hasAttachments) && (
-                                      <p className="text-sm leading-6 whitespace-pre-wrap break-words">
-                                        {m.deletedAt ? (
-                                          <em className="opacity-60">Message deleted</em>
-                                        ) : (
-                                          m.content
-                                        )}
-                                      </p>
-                                    )}
+                                {m.replyToMessage && (
+                                  <div className="chat-message-reply border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
+                                    {m.replyToMessage.sender.displayName}:{" "}
+                                    {m.replyToMessage.content || "Message"}
                                   </div>
                                 )}
                                 {hasAttachments && (
                                   <MessageAttachments items={m.attachments} conversationId={selectedId} messageId={m.id} />
+                                )}
+                                {hasMessageText && (
+                                  <div className={hasAttachments ? "chat-message-caption" : "chat-message-text"}>
+                                    <p className="text-sm leading-6 whitespace-pre-wrap break-words">
+                                      {m.deletedAt ? (
+                                        <em className="opacity-60">Message deleted</em>
+                                      ) : (
+                                        m.content
+                                      )}
+                                    </p>
+                                  </div>
                                 )}
                               </div>
                               {!m.deletedAt && reactionGroups.length > 0 && (
