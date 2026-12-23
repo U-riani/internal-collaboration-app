@@ -1,5 +1,5 @@
 /* Reuse the exact Tasks FilterMultiSelect rules with the current app palette. */
-.forward-message-dialog {
+:is(.forward-message-dialog, .new-conversation-dialog) {
   --task-muted: var(--app-muted);
   --task-border: var(--app-border-strong);
   --task-surface-raised: var(--app-surface-raised);
@@ -26,7 +26,7 @@
   margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
-.forward-message-dialog .filter-multiselect-options { max-height: min(260px, 34dvh); }
+:is(.forward-message-dialog, .new-conversation-dialog) .filter-multiselect-options { max-height: min(260px, 34dvh); }
 .forward-message-hint { margin: 0; font-size: 11px; color: var(--app-muted); }
 .forward-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .forward-message-buttons { display: flex; gap: 8px; margin-left: auto; }

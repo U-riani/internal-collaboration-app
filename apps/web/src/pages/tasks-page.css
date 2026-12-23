@@ -693,13 +693,13 @@
   font-size: 12px;
   font-weight: 700;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect {
   min-width: 0;
   width: 100%;
   padding: 0;
   border: 0;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-heading {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-heading {
   float: none;
   width: 100%;
   margin-bottom: 8px;
@@ -709,14 +709,14 @@
   font-weight: 700;
   line-height: 1.5;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-panel {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-panel {
   min-width: 0;
   padding: 9px;
   border: 1px solid var(--task-border);
   border-radius: 12px;
   background: var(--task-surface-raised);
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -730,13 +730,13 @@
   color: var(--task-subtle);
   transition: border-color .15s ease, box-shadow .15s ease;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search:focus-within {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search:focus-within {
   border-color: var(--app-ui-focus-ring, #817cf0);
   box-shadow: 0 0 0 2px var(--app-ui-accent-tint, #8077f621);
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search > svg { flex: 0 0 auto; pointer-events: none; }
-.app-theme-dark :is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search input,
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search input {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search > svg { flex: 0 0 auto; pointer-events: none; }
+.app-theme-dark :is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search input,
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search input {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -751,8 +751,8 @@
   box-shadow: none !important;
   font-size: 12px;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search input::placeholder { color: var(--task-subtle); }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-options {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search input::placeholder { color: var(--task-subtle); }
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-options {
   max-height: 177px;
   min-height: 41px;
   overflow-y: auto;
@@ -760,7 +760,7 @@
   scrollbar-width: thin;
   scrollbar-color: #586380 transparent;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-option {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -771,9 +771,9 @@
   cursor: pointer;
   transition: background .14s ease;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option:hover { background: var(--task-hover); }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option.is-selected { background: var(--app-ui-accent-tint, rgba(118, 109, 245, .13)); }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-icon {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-option:hover { background: var(--task-hover); }
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-option.is-selected { background: var(--app-ui-accent-tint, rgba(118, 109, 245, .13)); }
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-icon {
   display: grid;
   place-items: center;
   flex: 0 0 28px;
@@ -783,17 +783,17 @@
   background: var(--app-icon-soft-bg, var(--app-accent-soft, #e6eaff));
   color: var(--app-icon-accent, var(--app-focus-ring, #817cf0));
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option .avatar.filter-multiselect-avatar {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-option .avatar.filter-multiselect-avatar {
   flex: 0 0 28px;
   width: 28px;
   height: 28px;
   aspect-ratio: 1 / 1;
   border-radius: 50%;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-search > svg {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-search > svg {
   color: var(--app-icon-muted, var(--task-muted));
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-name {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -803,7 +803,7 @@
   font-size: 12px;
   font-weight: 600;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-option, .task-filter-choice) input[type="checkbox"] {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) :is(.filter-multiselect-option, .task-filter-choice) :is(input[type="checkbox"], input.filter-multiselect-radio) {
   display: grid;
   place-content: center;
   flex: 0 0 18px;
@@ -816,7 +816,7 @@
   appearance: none;
   cursor: pointer;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-option, .task-filter-choice) input[type="checkbox"]::before {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) :is(.filter-multiselect-option, .task-filter-choice) :is(input[type="checkbox"], input.filter-multiselect-radio)::before {
   content: "";
   display: block;
   width: 9px;
@@ -826,16 +826,16 @@
   transform: rotate(-45deg) scale(0);
   transition: transform .12s ease;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-option, .task-filter-choice) input[type="checkbox"]:checked {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) :is(.filter-multiselect-option, .task-filter-choice) :is(input[type="checkbox"], input.filter-multiselect-radio):checked {
   background: var(--app-ui-accent-selected, #746dff);
   border-color: var(--app-ui-accent-selected, #746dff);
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-option, .task-filter-choice) input[type="checkbox"]:checked::before { transform: rotate(-45deg) scale(1); }
-:is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-option, .task-filter-choice) input[type="checkbox"]:focus-visible {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) :is(.filter-multiselect-option, .task-filter-choice) :is(input[type="checkbox"], input.filter-multiselect-radio):checked::before { transform: rotate(-45deg) scale(1); }
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) :is(.filter-multiselect-option, .task-filter-choice) :is(input[type="checkbox"], input.filter-multiselect-radio):focus-visible {
   outline: 2px solid var(--app-ui-focus-ring, #aaa7ff);
   outline-offset: 2px;
 }
-:is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-empty {
+:is(.tasks-page, .task-form, .forward-message-dialog, .new-conversation-dialog) .filter-multiselect-empty {
   padding: 14px 8px;
   color: var(--task-subtle);
   text-align: center;
