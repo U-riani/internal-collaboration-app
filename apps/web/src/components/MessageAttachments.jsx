@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Download, Image as ImageIcon, LoaderCircle }
 import { downloadFile, downloadMessageImages, fetchImagePreview } from "../lib/api.js";
 import { isInlineImage, stepGalleryIndex } from "../lib/image-preview.js";
 import { Attachments, Modal } from "./UI.jsx";
+import ImageZoomViewport from "./ImageZoomViewport.jsx";
 import "./message-image-preview.css";
 
 function GalleryImage({ file, thumbnailUrl }) {
@@ -36,17 +37,9 @@ function GalleryImage({ file, thumbnailUrl }) {
     };
   }, [file.id, thumbnailUrl]);
 
-  return preview.url ? (
-    <img
-      src={preview.url}
-      alt={file.originalName}
-      onError={() => setPreview({ url: null, error: "This image could not be displayed" })}
-    />
-  ) : (
-    <div className="chat-image-gallery-placeholder" role="status">
-      {preview.error ? <ImageIcon size={26} /> : <LoaderCircle size={26} className="message-image-loading" />}
-      <span>{preview.error || "Loading image…"}</span>
-    </div>
+  return (
+    <ImageZoomViewport key={preview.url || "placeholder"} preview={preview} name={file.originalName}
+      onError={() => setPreview({ url: null, error: "This image could not be displayed" })} />
   );
 }
 
