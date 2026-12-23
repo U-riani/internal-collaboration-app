@@ -24,6 +24,7 @@ import {
   EllipsisVertical,
   LogOut,
   Reply,
+  Forward,
   Pencil,
   Trash2,
   X,
@@ -52,6 +53,7 @@ import {
 import { api, uploadFiles } from "../lib/api.js";
 import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
 import MessageAttachments from "../components/MessageAttachments.jsx";
+import ForwardMessageModal from "../components/ForwardMessageModal.jsx";
 import { getMessageGroupPosition } from "../lib/message-grouping.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../hooks/useSocket.js";
@@ -1184,7 +1186,7 @@ function GroupRenameModal({ conversation, onClose }) {
   );
 }
 export default function ChatPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const qc = useQueryClient();
   const lastChatKey = `${LAST_CHAT_KEY}:${user.id}`;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1213,6 +1215,13 @@ export default function ChatPage() {
   const [editing, setEditing] = useState(null);
   const [editText, setEditText] = useState("");
   const [deleting, setDeleting] = useState(null);
+  const [forwarding, setForwarding] = useState(null);
+  const [forwardNotice, setForwardNotice] = useState("");
+  useEffect(() => {
+    if (!forwardNotice) return;
+    const timer = window.setTimeout(() => setForwardNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [forwardNotice]);
   const [receiptDetails, setReceiptDetails] = useState(null);
   const [unreadMarker, setUnreadMarker] = useState(null);
   const [nearBottom, setNearBottom] = useState(true);
@@ -2442,6 +2451,9 @@ export default function ChatPage() {
                                   toggleMessageActions(event, m.id);
                                 } : undefined}
                               >
+                                {m.isForwarded && !m.deletedAt && (
+                                  <div className="chat-message-forwarded"><Forward size={12} aria-hidden="true" /> Forwarded</div>
+                                )}
                                 {m.replyToMessage && (
                                   <div className="chat-message-reply border-l-2 pl-2 mb-3 opacity-60 text-xs truncate">
                                     {m.replyToMessage.sender.displayName}:{" "}
@@ -2516,6 +2528,16 @@ export default function ChatPage() {
                                   >
                                     <Reply size={12} />
                                   </button>
+                                  {m.type !== "SYSTEM" && hasPermission?.("messages.send") && (
+                                    <button type="button" title="Forward message" aria-label="Forward message"
+                                      className="icon-btn p-1" onClick={() => {
+                                        setReactionFor(null);
+                                        setActiveMessageId(null);
+                                        setForwarding({ ...m, conversationId: selectedId });
+                                      }}>
+                                      <Forward size={12} />
+                                    </button>
+                                  )}
                                   <div className="relative">
                                     <button
                                       type="button"
@@ -2824,6 +2846,21 @@ export default function ChatPage() {
           </div>
         </Modal>
       )}
+      {forwarding && (
+        <ForwardMessageModal key={forwarding.id} message={forwarding}
+          conversations={conversations.data || []} userId={user.id}
+          canFindPeople={Boolean(hasPermission?.("conversations.create") && hasPermission?.("users.read"))}
+          onClose={() => setForwarding(null)}
+          onForwarded={(messages) => {
+            setForwarding(null);
+            setForwardNotice(messages.length === 1 ? "Message forwarded" : `Message forwarded to ${messages.length} chats`);
+            qc.invalidateQueries({ queryKey: ["conversations"] });
+            for (const message of messages)
+              qc.invalidateQueries({ queryKey: ["messages", message.conversationId] });
+          }}
+        />
+      )}
+      {forwardNotice && <div className="chat-forward-notice" role="status">{forwardNotice}</div>}
       {editing && (
         <Modal title="Edit message" onClose={() => setEditing(null)}>
           <textarea

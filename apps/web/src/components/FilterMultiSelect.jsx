@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { Building2, FolderClosed, Search, UserRound } from "lucide-react";
+import { Building2, FolderClosed, Search, UserRound, Users } from "lucide-react";
 import { Avatar } from "./UI.jsx";
 
 /**
@@ -14,6 +14,8 @@ export default function FilterMultiSelect({
   values,
   onToggle,
   kind = "person",
+  disabled = false,
+  maxSelections = Infinity,
 }) {
   const [search, setSearch] = useState("");
   const listId = useId();
@@ -32,7 +34,7 @@ export default function FilterMultiSelect({
       : UserRound;
 
   return (
-    <fieldset className="filter-multiselect">
+    <fieldset className="filter-multiselect" disabled={disabled}>
       <legend className="filter-multiselect-heading">{label}</legend>
       <div className="filter-multiselect-panel">
         <label className="filter-multiselect-search">
@@ -49,12 +51,14 @@ export default function FilterMultiSelect({
         <div className="filter-multiselect-options" id={listId} role="group" aria-label={label}>
           {filtered.length ? filtered.map((option) => {
             const selected = values.includes(option.value);
+            const optionKind = option.kind || kind;
+            const RowIcon = optionKind === "conversation" ? Users : Icon;
             return (
               <label
                 key={option.value}
                 className={`filter-multiselect-option ${selected ? "is-selected" : ""}`}
               >
-                {kind === "person" && option.userId ? (
+                {optionKind === "person" && option.userId ? (
                   <Avatar
                     small
                     name={option.label}
@@ -64,7 +68,7 @@ export default function FilterMultiSelect({
                   />
                 ) : (
                   <span className="filter-multiselect-icon" aria-hidden="true">
-                    <Icon size={16} strokeWidth={1.8} />
+                    <RowIcon size={16} strokeWidth={1.8} />
                   </span>
                 )}
                 <span className="filter-multiselect-name" title={option.label}>
@@ -74,6 +78,7 @@ export default function FilterMultiSelect({
                   type="checkbox"
                   aria-label={`${label}: ${option.label}`}
                   checked={selected}
+                  disabled={!selected && values.length >= maxSelections}
                   onChange={() => onToggle(option.value)}
                 />
               </label>

@@ -888,23 +888,23 @@ body:has(.app-theme-dark[data-appearance="light"]) {
   color: var(--app-text);
   border-color: var(--app-border-strong);
 }
-.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form) :is(.filter-multiselect-panel, .filter-multiselect-options) {
+.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-panel, .filter-multiselect-options) {
   background: var(--app-surface);
   color: var(--app-text);
   border-color: var(--app-border-strong);
 }
-.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form) :is(.filter-multiselect-search, .filter-multiselect-option) {
+.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form, .forward-message-dialog) :is(.filter-multiselect-search, .filter-multiselect-option) {
   background: var(--app-surface-input);
   color: var(--app-text);
   border-color: var(--app-border);
 }
-.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form) .filter-multiselect-option:hover {
+.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option:hover {
   background: var(--app-surface-hover);
 }
-.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form) .filter-multiselect-option.is-selected {
+.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option.is-selected {
   background: var(--palette-selection);
 }
-.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form) .filter-multiselect-option :is(.text-slate-500, .text-slate-600) {
+.app-theme-dark[data-appearance="light"] :is(.tasks-page, .task-form, .forward-message-dialog) .filter-multiselect-option :is(.text-slate-500, .text-slate-600) {
   color: var(--app-muted);
 }
 
