@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { render, screen, within, waitFor, fireEvent } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import ChatPage from "../src/pages/ChatPage.jsx";
-import { api, fetchAvatarImage, fetchImagePreview } from "../src/lib/api.js";
+import { api, fetchAvatarImage, fetchImagePreview, downloadFile } from "../src/lib/api.js";
 
 vi.mock("../src/lib/api.js", () => ({
   api: vi.fn(),
@@ -266,5 +266,46 @@ describe("compact chat UI", () => {
         expect(JSON.parse(request[1].body)).toEqual({ type: "GROUP", name: "New team", memberIds: ["bob", "alice"] });
       });
     });
+  });
+
+  it("opens safe message links in a new tab without opening the message toolbar, while downloads still work", async () => {
+    const original = api.getMockImplementation();
+    const content = "See https://example.com/report and www.gtex.ge.";
+    api.mockImplementation(async (path, ...args) => {
+      if (path === "/conversations/team/messages") return {
+        data: [
+          { ...makeMessage("links", colleague, 0), content, isForwarded: true },
+          { ...makeMessage("caption", sender, 1), content: "https://example.com/file",
+            attachments: [{ file: { id: "doc", originalName: "report.pdf", mimeType: "application/pdf", sizeBytes: 100 } }] },
+          { ...makeMessage("deleted-link", colleague, 2), content: "https://hidden.test", deletedAt: "2026-11-06T10:05:00Z" },
+        ], meta: { nextCursor: null },
+      };
+      return original(path, ...args);
+    });
+    downloadFile.mockResolvedValue(undefined);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(<QueryClientProvider client={client}><MemoryRouter><ChatPage /></MemoryRouter></QueryClientProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Project team/ }));
+    const shell = (id) => container.querySelector('[data-chat-message-id="' + id + '"]');
+    await waitFor(() => expect(shell("links")).toBeTruthy());
+    const link = shell("links").querySelector("a.chat-message-link");
+    expect(link.getAttribute("href")).toBe("https://example.com/report");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(shell("links").querySelector("p").textContent).toBe(content);
+    // Prevent jsdom navigation without changing the component's click propagation.
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    fireEvent.click(link);
+    expect(screen.queryByRole("toolbar", { name: "Message actions" })).toBeNull();
+    fireEvent.keyDown(link, { key: "Enter" });
+    expect(screen.queryByRole("toolbar", { name: "Message actions" })).toBeNull();
+    expect(shell("caption").querySelector(".chat-message-caption a").getAttribute("href")).toBe("https://example.com/file");
+    expect(shell("deleted-link").querySelector("a")).toBeNull();
+    await user.click(shell("caption").querySelector(".attachment"));
+    await waitFor(() => expect(downloadFile).toHaveBeenCalledWith("doc", "report.pdf"));
+    expect(screen.queryByRole("toolbar", { name: "Message actions" })).toBeNull();
+    await user.click(shell("links").querySelector("p"));
+    expect(screen.getByRole("toolbar", { name: "Message actions" })).toBeTruthy();
   });
 });
