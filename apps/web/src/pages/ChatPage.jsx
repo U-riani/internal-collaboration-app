@@ -52,6 +52,7 @@ import {
 import { api, uploadFiles } from "../lib/api.js";
 import { SelectedFiles, useSelectedFiles } from "../components/SelectedFiles.jsx";
 import MessageAttachments from "../components/MessageAttachments.jsx";
+import MessageText from "../components/MessageText.jsx";
 import ForwardMessageModal from "../components/ForwardMessageModal.jsx";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { getMessageGroupPosition } from "../lib/message-grouping.js";
@@ -2414,7 +2415,7 @@ export default function ChatPage() {
                                       {m.deletedAt ? (
                                         <em className="opacity-60">Message deleted</em>
                                       ) : (
-                                        m.content
+                                        <MessageText content={m.content} />
                                       )}
                                     </p>
                                   </div>

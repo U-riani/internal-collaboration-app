@@ -368,6 +368,31 @@
   box-shadow: none;
 }
 .messages-page .chat-message-bubble p { font-size: 12px; line-height: 1.65; }
+.messages-page .chat-message-bubble .chat-message-link {
+  color: #93c5fd;
+  font-style: italic;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.app-theme-dark[data-appearance="light"] .messages-page .chat-message-row:not(.chat-message-own) .chat-message-link {
+  color: #175a9c;
+}
+.messages-page .chat-message-own .chat-message-bubble .chat-message-link {
+  color: #eef5ff;
+}
+.app-theme-dark:is([data-accent="cyan"], [data-accent="violet"], [data-accent="sky"]) .messages-page .chat-message-own .chat-message-bubble .chat-message-link {
+  color: #123a67;
+}
+.messages-page .chat-message-bubble .chat-message-link:hover {
+  text-decoration-thickness: 2px;
+}
+.messages-page .chat-message-bubble .chat-message-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .messages-page .chat-message-text,
 .messages-page .chat-message-caption {
   min-width: 0;
