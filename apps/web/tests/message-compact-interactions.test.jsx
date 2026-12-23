@@ -19,7 +19,7 @@ vi.mock("../src/lib/api.js", () => ({
 }));
 vi.mock("../src/hooks/useSocket.js", () => ({ useSocket: () => ({ current: null }) }));
 vi.mock("../src/context/AuthContext.jsx", () => ({
-  useAuth: () => ({ user: { id: "me", displayName: "Me" } }),
+  useAuth: () => ({ user: { id: "me", displayName: "Me" }, hasPermission: (permission) => permission === "messages.send" }),
 }));
 
 const sender = { id: "me", displayName: "Me" };
@@ -161,5 +161,30 @@ describe("compact chat UI", () => {
     expect(media).toMatch(/\.message-attachments > \.attachments\s*\{[^}]*flex-direction: column;[^}]*flex-wrap: nowrap;/);
     expect(media).toMatch(/\.message-attachments \.attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
     expect(media).toMatch(/\.message-image-attachment\s*\{[^}]*border: 1px solid var\(--chat-attachment-outline\);[^}]*border-radius: 7px;/);
+  });
+
+  it("opens Forward from a received message and displays the Forwarded label", async () => {
+    const original = api.getMockImplementation();
+    api.mockImplementation(async (path, ...args) => {
+      if (path === "/conversations/team/messages") return {
+        data: [{ ...makeMessage("forwarded", colleague, 0), isForwarded: true }],
+        meta: { nextCursor: null },
+      };
+      if (path === "/conversations/team/messages/forwarded/forward")
+        return { data: [{ id: "new", conversationId: "team" }] };
+      return original(path, ...args);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><MemoryRouter><ChatPage /></MemoryRouter></QueryClientProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Project team/ }));
+    expect(await screen.findByText("Forwarded")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Message forwarded\. Press Enter/ }));
+    await user.click(within(screen.getByRole("toolbar", { name: "Message actions" })).getByRole("button", { name: "Forward message" }));
+    const dialog = screen.getByRole("dialog", { name: "Forward message" });
+    await user.click(within(dialog).getByRole("checkbox", { name: "Recipients: Project team" }));
+    await user.click(within(dialog).getByRole("button", { name: "Forward" }));
+    expect(await screen.findByText("Message forwarded")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Forward message" })).toBeNull();
   });
 });
